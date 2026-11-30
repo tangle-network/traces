@@ -14,7 +14,9 @@
  *      and `path#branch=<id>` pick one run from a span file. A native
  *      SQLite database takes `path#session=<exact native id>`.
  *   2. A bare name is a run id when a configured run root (`TRACES_RUN_ROOTS`,
- *      or the install's config) holds a Runtime run directory of that name.
+ *      or the install's config) holds a Runtime run directory of that name,
+ *      or when a configured resolver (`TRACES_RESOLVERS`, or the config) names
+ *      the files that hold it: each is then read as if it were named here.
  *   3. Anything else is a session id, or a unique prefix or suffix of at least
  *      8 characters, looked up across every harness (in the store root named
  *      beside it, when there is one). A bare ref that names nothing here is
@@ -24,10 +26,11 @@
  * input format named on the command line forces how a file ref is read.
  */
 
+import { execFile } from 'node:child_process'
 import type { Stats } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { CODEX_HOME_RULE, codexHomes, isNativeStoreDatabase, nativeStoreSessions, type SessionRef as NativeRef } from '@tangle-network/harness-sessions'
 import { ATTR } from '@tangle-network/agent-trace-contract'
 import { readsStoreRoots } from './adapters/harness-sessions.js'
@@ -413,14 +416,59 @@ async function runRootRef(ref: string, runRoots: readonly string[]): Promise<Res
   return undefined
 }
 
-/** A session lookup that found nothing for a bare ref: named as unresolved, with the run roots it was also looked for under. */
-async function lookupBare(ref: string, options: ResolveRefOptions, runRoots: readonly string[]): Promise<ResolvedRef> {
+/** How long a resolver may take to name a run's files. */
+const RESOLVER_TIMEOUT_MS = 30_000
+
+/** The absolute paths `resolver` prints for `ref`, one per line; none when it does not know the ref. */
+function resolverPaths(resolver: string, ref: string): Promise<string[]> {
+  return new Promise((done, fail) => {
+    const child = execFile(resolver, [ref], { timeout: RESOLVER_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error) {
+        const why = typeof error.code === 'number' ? `exit ${error.code}` : error.killed ? `no answer in ${RESOLVER_TIMEOUT_MS / 1000} s` : error.message
+        const said = String(stderr).trim().split('\n').at(-1)
+        fail(new RefError(`resolver ${resolver} could not resolve "${ref}" (${why})${said ? `: ${said}` : ''}`, 'unreadable'))
+        return
+      }
+      const paths = String(stdout).split('\n').map((line) => line.trim()).filter(Boolean)
+      const relative = paths.find((path) => !isAbsolute(path))
+      if (relative === undefined) done(paths)
+      else fail(new RefError(`resolver ${resolver} printed "${relative}" for "${ref}"; a resolver prints absolute paths`, 'unreadable'))
+    })
+    child.stdin?.end()
+  })
+}
+
+/**
+ * A bare name the first configured resolver that knows it resolves: each file it names, read as if
+ * it were named on the command line. A resolver that fails, or names a file that is not there, exits 2.
+ */
+async function resolverRef(ref: string, resolvers: readonly string[], options: ResolveRefOptions): Promise<ResolvedRef[] | undefined> {
+  if (resolvers.length === 0 || looksLikePath(ref) || ref.includes(sep) || ref === '..') return undefined
+  for (const resolver of resolvers) {
+    const paths = await resolverPaths(resolver, ref)
+    if (paths.length === 0) continue
+    const named = await Promise.all(paths.map((path) => pathRef(path, options)))
+    return named.flatMap((found, index) => {
+      if (found === undefined) throw new RefError(`resolver ${resolver} named ${paths[index]} for "${ref}", which does not exist`, 'unreadable')
+      const refs = [found].flat()
+      if (refs.some((item) => item.kind === 'store-root')) {
+        throw new RefError(`resolver ${resolver} named the store root ${paths[index]} for "${ref}"; a resolver names the run's own files`, 'unreadable')
+      }
+      return refs
+    })
+  }
+  return undefined
+}
+
+/** A session lookup that found nothing for a bare ref: named as unresolved, with the run roots and resolvers it was also looked for in. */
+async function lookupBare(ref: string, options: ResolveRefOptions, runRoots: readonly string[], resolvers: readonly string[] = []): Promise<ResolvedRef> {
   try {
     return await lookupSession(ref, options, undefined)
   } catch (error) {
     if (!(error instanceof RefError) || error.code !== 'unreadable' || error.candidates.length > 0 || looksLikePath(ref)) throw error
     const roots = runRoots.length > 0 ? `no run "${ref}" under ${runRoots.join(', ')}, and ` : ''
-    throw new RefError(`${roots}${error.message}`, 'unreadable', [], ref)
+    const known = resolvers.length > 0 ? `no resolver (${resolvers.join(', ')}) knows it, and ` : ''
+    throw new RefError(`${roots}${known}${error.message}`, 'unreadable', [], ref)
   }
 }
 
@@ -436,11 +484,13 @@ export async function resolveRefs(refs: readonly string[], options: ResolveRefOp
   }
   const resolved: ResolvedRef[] = []
   const unnamed = refs.some((_, index) => byPath[index] === undefined)
-  const { runRoots } = unnamed && roots.length === 0 ? readTracesConfig() : { runRoots: [] }
+  const { runRoots, resolvers } = unnamed && roots.length === 0 ? readTracesConfig() : { runRoots: [], resolvers: [] }
   for (const [index, ref] of refs.entries()) {
     const named = byPath[index] ?? (roots[0]
       ? await lookupSession(ref, options, roots[0].path)
-      : options.harness === undefined ? await runRootRef(ref, runRoots) ?? await lookupBare(ref, options, runRoots) : await lookupBare(ref, options, []))
+      : options.harness === undefined
+        ? await runRootRef(ref, runRoots) ?? await resolverRef(ref, resolvers, options) ?? await lookupBare(ref, options, runRoots, resolvers)
+        : await resolverRef(ref, resolvers, options) ?? await lookupBare(ref, options, [], resolvers))
     resolved.push(...[named].flat())
   }
   return resolved

@@ -5,6 +5,7 @@ PACKAGE="@tangle-network/traces"
 VERSION="${TRACES_VERSION:-latest}"
 PREFIX="${TRACES_PREFIX:-}"
 run_roots=()
+resolvers=()
 remotes=()
 
 usage() {
@@ -13,9 +14,10 @@ Install the traces CLI from npm.
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/tangle-network/traces/main/install.sh | bash
-  ./install.sh [--version <version>] [--prefix <dir>] [--run-root <dir>]... [--remote <host>]...
+  ./install.sh [--version <version>] [--prefix <dir>] [--run-root <dir>]... [--resolver <program>]... [--remote <host>]...
 
   --run-root DIR   a directory of Runtime run directories: `traces behavior <run id>` reads DIR/<run id>
+  --resolver PROG  a producer's program that prints, for `PROG <run id>`, the files holding that run, one per line
   --remote HOST    an SSH host whose traces answers a ref that names nothing here (its runs, its sessions)
   Each list given replaces that list in ${XDG_CONFIG_HOME:-~/.config}/traces/config.json; one not given is kept.
 
@@ -41,6 +43,12 @@ while [ "$#" -gt 0 ]; do
       [ "${2:-}" ] || { echo "missing value for --run-root" >&2; exit 2; }
       [ -d "$2" ] || { echo "--run-root $2 is not a directory" >&2; exit 2; }
       run_roots+=("$(cd "$2" && pwd -P)")
+      shift 2
+      ;;
+    --resolver)
+      [ "${2:-}" ] || { echo "missing value for --resolver" >&2; exit 2; }
+      [ -f "$2" ] && [ -x "$2" ] || { echo "--resolver $2 is not an executable file" >&2; exit 2; }
+      resolvers+=("$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")")
       shift 2
       ;;
     --remote)
@@ -127,24 +135,27 @@ else
   exit 1
 fi
 
-# The run roots and remotes the CLI reads (src/run-config.ts); a list not named here is kept.
-if [ "${#run_roots[@]}" -gt 0 ] || [ "${#remotes[@]}" -gt 0 ]; then
+# The run roots, resolvers and remotes the CLI reads (src/run-config.ts); a list not named here is kept.
+if [ "${#run_roots[@]}" -gt 0 ] || [ "${#resolvers[@]}" -gt 0 ] || [ "${#remotes[@]}" -gt 0 ]; then
   config_file="${XDG_CONFIG_HOME:-$HOME/.config}/traces/config.json"
   mkdir -p "$(dirname "$config_file")"
   node -e '
     const fs = require("node:fs")
-    const [file, count, ...rest] = process.argv.slice(1)
-    const roots = rest.slice(0, Number(count))
-    const remotes = rest.slice(Number(count))
+    const [file, roots, programs, ...rest] = process.argv.slice(1)
+    const runRoots = rest.slice(0, Number(roots))
+    const resolvers = rest.slice(Number(roots), Number(roots) + Number(programs))
+    const remotes = rest.slice(Number(roots) + Number(programs))
     let config = {}
     try { config = JSON.parse(fs.readFileSync(file, "utf8")) } catch (error) {
       if (error.code !== "ENOENT") { console.error(`${file} is not JSON; fix or remove it, then run this again`); process.exit(1) }
     }
-    if (roots.length) config.runRoots = roots
+    if (runRoots.length) config.runRoots = runRoots
+    if (resolvers.length) config.resolvers = resolvers
     if (remotes.length) config.remotes = remotes
     fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`)
-    console.log(`traces config: ${file} (run roots: ${(config.runRoots ?? []).join(", ") || "none"}; remotes: ${(config.remotes ?? []).join(", ") || "none"})`)
-  ' "$config_file" "${#run_roots[@]}" ${run_roots[@]+"${run_roots[@]}"} ${remotes[@]+"${remotes[@]}"}
+    const list = (key) => (config[key] ?? []).join(", ") || "none"
+    console.log(`traces config: ${file} (run roots: ${list("runRoots")}; resolvers: ${list("resolvers")}; remotes: ${list("remotes")})`)
+  ' "$config_file" "${#run_roots[@]}" "${#resolvers[@]}" ${run_roots[@]+"${run_roots[@]}"} ${resolvers[@]+"${resolvers[@]}"} ${remotes[@]+"${remotes[@]}"}
 fi
 
 version_output="$("$traces_cmd" --version 2>/dev/null || true)"
