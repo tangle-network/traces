@@ -94,24 +94,31 @@ describe('install.sh', () => {
     expect(result.stdout).toContain('traces 1.0.0 (stub)')
   })
 
-  it('writes the run roots and remotes the CLI reads, and keeps a list the next install does not name', async () => {
+  it('writes the run roots, resolvers and remotes the CLI reads, and keeps a list the next install does not name', async () => {
     const at = await installer()
     const runs = join(at.prefix, '..', 'runs')
     await mkdir(runs, { recursive: true })
+    const resolver = join(at.prefix, '..', 'fleet-ref')
+    await writeFile(resolver, '#!/bin/sh\n', 'utf8')
+    await chmod(resolver, 0o755)
     const config = join(at.env.HOME!, '.config', 'traces', 'config.json')
 
-    const first = await install(at, '--run-root', runs, '--remote', 'build-host', '--remote', 'lab-host')
+    const first = await install(at, '--run-root', runs, '--resolver', resolver, '--remote', 'build-host', '--remote', 'lab-host')
     expect(first.stderr).toBe('')
     expect(first.code).toBe(0)
-    expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({ runRoots: [await realpath(runs)], remotes: ['build-host', 'lab-host'] })
+    const written = { runRoots: [await realpath(runs)], resolvers: [await realpath(resolver)] }
+    expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({ ...written, remotes: ['build-host', 'lab-host'] })
     expect(first.stdout).toContain(`traces config: ${config}`)
 
     const second = await install(at, '--remote', 'other-host')
     expect(second.code).toBe(0)
-    expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({ runRoots: [await realpath(runs)], remotes: ['other-host'] })
+    expect(JSON.parse(await readFile(config, 'utf8'))).toEqual({ ...written, remotes: ['other-host'] })
 
     const refused = await install(at, '--run-root', join(runs, 'missing'))
     expect(refused.code).toBe(2)
     expect(refused.stderr).toContain('is not a directory')
+    const notProgram = await install(at, '--resolver', runs)
+    expect(notProgram.code).toBe(2)
+    expect(notProgram.stderr).toContain('is not an executable file')
   })
 })
