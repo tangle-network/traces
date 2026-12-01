@@ -90,6 +90,7 @@ export function createPipelineAccumulator(opts: PipelineOptions = {}): PipelineA
   const clusters = new Map<string, FailureCluster>()
   let totalFailures = 0
   let totalRuns = 0
+  let ungradedRuns = 0
   const toolUse: ToolUseMetrics[] = []
   const sequences: FailureFollowUpSequence[] = []
   return {
@@ -117,6 +118,7 @@ export function createPipelineAccumulator(opts: PipelineOptions = {}): PipelineA
         }
         totalFailures += one.failureClusters.totalFailures
         totalRuns += one.failureClusters.totalRuns
+        ungradedRuns += one.failureClusters.ungradedRuns
         appendAll(toolUse, one.toolUse)
       }
       appendAll(sequences, failureFollowUpSequences(spans))
@@ -125,7 +127,12 @@ export function createPipelineAccumulator(opts: PipelineOptions = {}): PipelineA
       const affected = new Set(loops.map((finding) => finding.runId))
       return {
         stuckLoops: { findings: [...loops], affectedRunRatio: loopRuns > 0 ? affected.size / loopRuns : 0, totalRuns: loopRuns },
-        failureClusters: { clusters: [...clusters.values()].sort((a, b) => b.runCount - a.runCount), totalFailures, totalRuns },
+        failureClusters: {
+          clusters: [...clusters.values()].sort((a, b) => b.runCount - a.runCount),
+          totalFailures,
+          totalRuns,
+          ungradedRuns,
+        },
         toolUse: [...toolUse],
         failureFollowUps: failureFollowUpReport(sequences),
       }
