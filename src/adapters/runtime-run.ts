@@ -61,7 +61,10 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
       separateSessions++
       unplacedSessions.add(bridgeSessions.get(key))
     }
-    else if (owner) included.add(owner)
+    else if (owner) {
+      // A supervisor request supplies no native activity or driver usage for its target.
+      if (!isRuntimeSteer(item)) included.add(owner)
+    }
     else {
       unidentified++
       if (selected) continue
@@ -75,7 +78,7 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
   for (const item of retained.spans) {
     const owner = owners.get(spanKey(item.trace_id, item.span_id))
     const end = Date.parse(item.end_time)
-    if (typeof owner !== 'string') continue
+    if (typeof owner !== 'string' || isRuntimeSteer(item)) continue
     if (Number.isFinite(end)) exportedUntil.set(owner, Math.max(exportedUntil.get(owner) ?? end, end))
     const session = item.parent_span_id ? undefined : sessionIdFromAttributes(item.attributes)
     if (session && !exportedSessions.has(owner)) exportedSessions.set(owner, session)
@@ -84,7 +87,7 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
   spans.push(...live.spans)
   for (const node of live.nodes) included.add(node)
   for (const issue of live.unknowns) unknowns.add(issue)
-  if (!selected && included.size === 0) return {
+  if (!selected && included.size === 0 && spans.some(item => !isRuntimeSteer(item))) return {
     spans, retained, unknowns: [...unbound, 'Retained OTLP identities could not be joined to journal nodes; journal usage is excluded.'],
   }
   if (overlaps) unknowns.add(`Bound native captures supersede ${overlaps} of ${retained.spans.length} retained OTLP spans.`)
