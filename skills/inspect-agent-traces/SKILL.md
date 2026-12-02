@@ -50,7 +50,7 @@ A count in a command's `failed` is a known non-zero exit; a run `inScripts` has 
 | A judgment question with checked citations ($) | `traces ask <ref> --question '<q>' --budget 1` |
 | Keep a session's evidence before a move | `traces bundle <ref> --out <dir>` |
 
-For supervisor delivery, report distinct requests from `.mail.summary.steers` alongside exported supervisor spans from `.mail.summary.steer_spans`. Report a read only when the target has a matching read record. For a foreground sleep that polls child runs, cite its tool span and the minutes in `.nodes[].by_cat.waiting`.
+For supervisor delivery, report distinct supervisor requests from `.mail.summary.by_kind.steer` alongside exported supervisor spans from `.mail.summary.steer_spans`. Report a read only when the target has a matching read record. For a foreground sleep that polls child runs, cite its tool span and the minutes in `.nodes[].by_cat.waiting`.
 
 Report the ref, cite `record` as `file:line` (else span ids), and say "unknown" where traces returns null.
 Do not infer success from a completion message. Upload only when asked.
