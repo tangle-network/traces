@@ -1,4 +1,4 @@
-import { ATTR as CONTRACT_ATTR } from '@tangle-network/agent-trace-contract'
+import { ATTR as CONTRACT_ATTR, resolveSpanKind } from '@tangle-network/agent-trace-contract'
 import type { OtlpSpan } from './otlp.js'
 /**
  * Span-attribute keys the upload path stamps. The CLI is the producer; the
@@ -180,6 +180,12 @@ export function recordedNodeLabel(attributes: Readonly<Record<string, unknown>>,
 }
 
 const SESSION_ID_ATTRIBUTE_KEYS = [ATTR.SESSION_ID, 'session.id', 'traces.session.id'] as const
+
+/** A supervisor's steer request is published alongside the native session it targets. */
+export function isRuntimeSteer(span: Pick<OtlpSpan, 'name' | 'attributes'>): boolean {
+  return span.name === 'steer' && resolveSpanKind(span) !== 'TOOL'
+    && typeof span.attributes['tangle.steer.source'] === 'string'
+}
 
 export function sessionIdFromAttributes(
   attributes: Readonly<Record<string, unknown>>,

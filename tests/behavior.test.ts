@@ -38,6 +38,21 @@ const row = (name: string, kind: string, spanId: string, extra: Record<string, u
 })
 
 describe('traces behavior', () => {
+  it('counts Runtime steer requests across re-entry while the receiving worker polls a child', async () => {
+    // Two retained sessions exported the same operator request. A keeper request arrived during
+    // a ten-minute sleep. IDs, command arguments and message contents were redacted from this cut.
+    const file = join(dirname(FIXTURE), 'behavior-runtime-steers.otlp.jsonl')
+    const cli = await runCli(['behavior', file, '--format', 'json'], { env })
+    expect(cli.code, cli.stderr).toBe(0)
+    const report = JSON.parse(cli.stdout) as BehaviorResult
+    expect(report.mail.summary).toMatchObject({ steers: 2, steer_spans: 3, read: 0 })
+    expect(report.mail.edges.map(edge => [edge.from, edge.to, edge.read_latency_min])).toEqual([
+      ['discovery-lab/operator', 'root', null], ['discovery-lab/keeper/live-feedback', 'root', null],
+    ])
+    expect(report.nodes.find(node => node.tool_calls === 1)?.by_cat.waiting).toBe(10)
+    expect(report.windows.some(window => window.category === 'waiting' && !window.calibrated)).toBe(true)
+  })
+
   it('keeps native session identity and links a coordinating actor only when the selected spans agree', async () => {
     const root = row('session', 'AGENT', '0000000000000001', { 'tangle.node.id': 'director' })
     const tool = (attributes: Record<string, unknown>) => row('Read', 'TOOL', '0000000000000002', attributes)
@@ -66,7 +81,7 @@ describe('traces behavior', () => {
       expect(result.nodes.find((node) => node.span_id === session.span_id)?.label).toBe(display)
       expect(tree.nodes.find((node) => node.traceId === session.trace_id && node.spanId === session.span_id)?.label).toBe(display)
     }
-    expect(result.policy).toEqual({ id: 'dl-ui-behavior-windows', version: 1, window_s: 300 })
+    expect(result.policy).toEqual({ id: 'dl-ui-behavior-windows', version: 2, window_s: 300 })
     expect(result.nodes.map((n) => n.id).sort()).toEqual([ROOT, S2, LOOPER])
     expect(result.nodes).toHaveLength(input.spans.filter((s) => s.name === 'session').length)
     for (const n of result.nodes) {
@@ -105,12 +120,12 @@ describe('traces behavior', () => {
     expect(steers.find((e) => e.to === S2)?.read_latency_min).toBe(4.9)
     expect(result.mail.summary.steers).toBe(result.mail.edges.filter((e) => e.kind === 'steer_agent').length)
 
-    expect(result.calibration.policy).toBe('dl-ui-behavior-windows@1')
+    expect(result.calibration.policy).toBe('dl-ui-behavior-windows@2')
     expect(result.calibration.implementing.calibrated).toBe(true)
     expect(result.calibration.looping.calibrated).toBe(false)
     expect(result.windows.find((w) => w.category === 'implementing')?.calibrated).toBe(true)
     for (const flag of result.flags) expect(FLAG_KINDS).toContain(flag.kind)
-    expect(renderBehaviorText(result).split('\n')[0]).toBe(`behavior dl-ui-behavior-windows@1, window 5m, 3 nodes, ${result.run.n_windows} windows, 2026-11-01T16:28:32Z to 2026-11-01T19:05:26Z`)
+    expect(renderBehaviorText(result).split('\n')[0]).toBe(`behavior dl-ui-behavior-windows@2, window 5m, 3 nodes, ${result.run.n_windows} windows, 2026-11-01T16:28:32Z to 2026-11-01T19:05:26Z`)
   })
 
   it('through the CLI: JSON and text on the fixture, exit 2 with one {error, code} object when no span is a tool call', async () => {
@@ -126,7 +141,7 @@ describe('traces behavior', () => {
     const text = await runCli(['behavior', FIXTURE, '--window', '10m'], { env })
     expect(text.code).toBe(0)
     const lines = text.stdout.trimEnd().split('\n')
-    expect(lines[0]).toMatch(/^behavior dl-ui-behavior-windows@1, window 10m, 3 nodes, /)
+    expect(lines[0]).toMatch(/^behavior dl-ui-behavior-windows@2, window 10m, 3 nodes, /)
     expect(lines.length).toBeLessThanOrEqual(40)
     expect(text.stdout).toContain(`streak ${LOOPER} 4x failed at 16:51`)
     expect(text.stdout).toContain('flags (uncalibrated, record only): 3')

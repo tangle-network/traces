@@ -5,7 +5,7 @@ import { readSessionInput } from '@tangle-network/harness-sessions'
 import { FileResultBlobStore, captureBoundHarnessTranscript, contentAddress, harnessTranscriptArtifact, materializeTreeView, readSpawnJournal, type HarnessTranscriptArtifact, type HarnessTranscriptBinding, type HarnessTranscriptEvidence, type SpawnEvent } from '@tangle-network/agent-runtime/kernel'
 import { HarnessSessionsAdapter } from './harness-sessions.js'
 import { deriveHexId } from '@tangle-network/agent-trace-contract'
-import { ATTR, RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SOURCE_MISSING_CHANNELS_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, sessionIdFromAttributes } from '../attributes.js'
+import { ATTR, RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SOURCE_MISSING_CHANNELS_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, isRuntimeSteer, sessionIdFromAttributes } from '../attributes.js'
 import { span, type OtlpSpan } from '../otlp.js'
 import { SUBSTITUTED_FIELDS_ATTR, type OtlpInput } from '../otlp-input.js'
 import { readConsistentOtlpInput } from '../otlp-measurement.js'
@@ -161,7 +161,10 @@ function retainedOwners(spans: readonly OtlpSpan[], nodes: Set<string>, runId: u
         .some((id) => typeof id === 'string' && native?.sessions.has(id)) ||
         (typeof attrs['cli_bridge.run.id'] === 'string' && native?.requests.has(attrs['cli_bridge.run.id']))
       if (typeof node === 'string') {
-        if (native?.nodes.has(node)) owner = CAPTURED
+        // A bound transcript supersedes its native actions. Its supervisor's separately emitted
+        // requests survive unless the capture actually carries that span.
+        if (root === runId && nodes.has(node) && isRuntimeSteer(item) && !nativeSpans.has(key)) owner = node
+        else if (native?.nodes.has(node)) owner = CAPTURED
         else if (!bound && (nodes.has(node) || (typeof runId === 'string' && root === runId))) owner = node
         break
       }
