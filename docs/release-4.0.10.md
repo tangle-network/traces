@@ -6,4 +6,4 @@ The Traces SDK names the analyst model call through Runtime’s public kernel ty
 
 The facts benchmark scored 14/19 at $0 on the canonical questions and 14/19 at $0 on the held-out wordings. Each set had two partial answers and three wrong answers.
 
-The U11 release rule waives the model pair for this release because its implementation changes only the dependency manifests (`package.json` and `pnpm-lock.yaml`) and a type annotation (`src/analyst-model-call.ts`).
+The U11 amendment authorized for this release and documented in the follow-up PR waives the model pair because this release changes only the dependency manifests (`package.json` and `pnpm-lock.yaml`) and a type annotation (`src/analyst-model-call.ts`).
