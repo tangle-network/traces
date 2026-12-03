@@ -11,14 +11,18 @@ it('admits release notes against the previous tag, including in a tagless depth-
   const dir = mkdtempSync(join(tmpdir(), 'traces-release-audit-'))
   const origin = join(dir, 'origin')
   const clone = join(dir, 'candidate')
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
   const write = (repo, path, text) => {
     mkdirSync(dirname(join(repo, path)), { recursive: true })
     writeFileSync(join(repo, path), text)
   }
+  let parent
   const commit = repo => {
     git(repo, 'add', '-A')
-    git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'candidate')
+    const tree = git(repo, 'write-tree')
+    parent = git(repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit-tree', '--no-gpg-sign', tree, ...(parent ? ['-p', parent] : []), '-m', 'candidate')
+    git(repo, 'update-ref', 'refs/heads/main', parent)
   }
   const tally = committed.canonical
   const count = tally.correct + tally.partial + tally.wrong
