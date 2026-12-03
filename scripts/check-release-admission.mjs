@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { checkReleaseAudit } from './check-release-audit.mjs'
 
 function fail(message) {
   console.error(`check:release: ${message}`)
@@ -33,6 +34,8 @@ if (registry.versions?.[pkg.version]) {
   console.log(`check:release: ${pkg.name}@${pkg.version} is published; this commit is not a release candidate`)
   process.exit(0)
 }
+
+console.log(checkReleaseAudit(process.cwd(), pkg.version))
 
 const work = mkdtempSync(join(tmpdir(), 'traces-admission-'))
 const run = (command, args, options = {}) => execFileSync(command, args, { stdio: ['ignore', 'ignore', 'inherit'], ...options })

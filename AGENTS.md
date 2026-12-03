@@ -121,4 +121,4 @@ real-trace contract corpus and packed CLI check. Pull requests and pushes do not
 The tag publication path retains its own qualification before publishing.
 
 `pnpm bench:audit` (see [How quality is measured](docs/develop.md#how-quality-is-measured)): its $0 facts
-arm is in `pnpm test`; the model arms cost money and run by hand before a release tag.
+arm is in `pnpm test`; the [U11 release rule](bench/audit/README.md#the-decision-rule-u11) determines when to run the paid pair by hand.
