@@ -404,8 +404,9 @@ interface Segment { readonly a: number; readonly b: number; readonly cat: Elapse
  * An event explains the time until the next event (capped); a longer gap is idle, and a stall. A time the run was
  * stopped is neither: the gap is cut there, and each part on either side is idle when it is long enough.
  */
-function segments(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: BehaviorStall[], stopped: readonly BehaviorStoppedInterval[]): Segment[] {
+function timeline(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: BehaviorStall[], stopped: readonly BehaviorStoppedInterval[]): Pick<ReadNode, 'segs' | 'marks'> {
   const segs: Segment[] = []
+  const marks: Mark[] = []
   const idle = (a: number, b: number, span: string): void => {
     if (b - a < IDLE_S) return
     segs.push({ a, b, cat: 'idle', span })
@@ -420,6 +421,10 @@ function segments(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
     // An act explains nothing past the stop that followed it.
     const end = stopped.find((pause) => pause.from > e.t && pause.from < explained)?.from ?? explained
     const activeStart = Math.max(e.t, Math.min(end, waitEnd))
+    // The call and its outcome are counted at admission. A command following a sleep
+    // earns precedence only if its active interval survived the stop or next event.
+    const activeAt = e.waitSeconds === 0 ? e.t : end > activeStart ? activeStart : null
+    marks.push({ t: e.t, activeAt, cat: e.cat, span: e.span, ...(e.call ? { ok: e.ok } : {}) })
     if (activeStart > e.t) segs.push({ a: e.t, b: activeStart, cat: 'waiting', span: e.span })
     if (end > activeStart) segs.push({ a: activeStart, b: end, cat: e.cat, span: e.span })
     let from = end
@@ -430,7 +435,7 @@ function segments(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
     }
     idle(from, nxt, e.span)
   })
-  return segs
+  return { segs, marks }
 }
 
 /** Seconds of `[a, b)` inside the times the run was stopped. */
@@ -500,7 +505,10 @@ function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks
   }
   for (const e of ev) {
     const w = Math.floor((e.t - t0) / W)
-    if (w >= 0 && w < nwin) { seen[w]!.add(e.cat); spans[w]!.add(e.span) }
+    if (w >= 0 && w < nwin) spans[w]!.add(e.span)
+    if (e.activeAt === null) continue
+    const activeWindow = Math.floor((e.activeAt - t0) / W)
+    if (activeWindow >= 0 && activeWindow < nwin) seen[activeWindow]!.add(e.cat)
   }
   const cats = new Array<ElapsedCategory | null>(nwin).fill(null)
   for (let w = 0; w < nwin; w++) {
@@ -576,8 +584,8 @@ function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArra
   return rows
 }
 
-/** What the run-wide pass needs of an event once its node is read: when, its category, and a tool call's outcome (`ok`). */
-interface Mark { readonly t: number; readonly cat: BehaviorCategory; readonly span: string; readonly ok?: boolean }
+/** Recorded start and outcome of the event, plus the time its category earns window precedence. */
+interface Mark { readonly t: number; readonly activeAt: number | null; readonly cat: BehaviorCategory; readonly span: string; readonly ok?: boolean }
 /** A node once its spans are read: its row as read alone, and what the run's windows, links and read latency need. */
 interface ReadNode { readonly node: BehaviorNode; readonly n: Omit<RawNode, 'spans'>; readonly marks: Mark[]; readonly segs: Segment[]; readonly streaks: BehaviorStreak[]; readonly turns: number[] }
 interface Accumulator { flags: BehaviorFlag[]; streaks: BehaviorStreak[]; stalls: BehaviorStall[]; edges: BehaviorMailEdge[]; steers: Map<string, BehaviorMailEdge>; steerSpans: Set<string>; spawned: Map<string, Spawn> }
@@ -599,7 +607,7 @@ function recordSteer(span: OtlpSpan, acc: Accumulator): void {
 
 function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<string>, actsBefore: number | undefined, stopped: readonly BehaviorStoppedInterval[] | undefined): ReadNode {
   const ev = nodeEvents({ ...n, spans })
-  const segs = segments(ev, n, acc.stalls, stopped ?? [])
+  const { segs, marks } = timeline(ev, n, acc.stalls, stopped ?? [])
   const streaks = failingStreaks(ev, n.id)
   acc.streaks.push(...streaks); acc.flags.push(...gamingFlags(ev, n.id)); acc.edges.push(...mailEdges(ev, n))
   for (const [worker, spawn] of spawnsOf(spans)) acc.spawned.set(worker, spawn)
@@ -625,7 +633,7 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
     span_id: n.span_id,
     claims: ev.filter((e) => e.flags.includes('claim')).length, test_edits: ev.filter((e) => e.flags.includes('test_edit')).length, z: {},
   }
-  return { node, n, segs, streaks, marks: ev.map(({ t, cat, span, call, ok }) => (call ? { t, cat, span, ok } : { t, cat, span })), turns: ev.filter((e) => e.llm).map((e) => e.t) }
+  return { node, n, segs, streaks, marks, turns: ev.filter((e) => e.llm).map((e) => e.t) }
 }
 
 /** The run's nodes and their recorded session lineage, then the windows on the run's clock. */
