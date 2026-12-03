@@ -370,7 +370,10 @@ describe('a Discovery run whose sessions are not exported yet', () => {
         const plain = await runCli([command, KISSING, '--format', 'json'], { env: live() })
         const zst = await runCli([command, KISSING, '--format', 'json'], { env: at(roots) })
         expect(zst.code, zst.stderr).toBe(0)
-        expect(JSON.parse(zst.stdout.replaceAll(roots, LIVE)), command).toEqual(JSON.parse(plain.stdout))
+        // A facts report says when it was made; everything else is the same.
+        const { generatedAt: _zst, ...read } = JSON.parse(zst.stdout.replaceAll(roots, LIVE))
+        const { generatedAt: _plain, ...expected } = JSON.parse(plain.stdout)
+        expect(read, command).toEqual(expected)
       }
     } finally { await rm(roots, { recursive: true, force: true }) }
   }, 180_000)
