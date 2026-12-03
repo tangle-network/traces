@@ -9,8 +9,8 @@
  */
 import { resolveSpanKind } from '@tangle-network/agent-trace-contract'
 import { isInheritedSpan, isRecordedToolCall, SUBAGENT_SPAWN_ATTR, SUBAGENT_SPAWN_TASK_ATTR } from './adapters/provenance.js'
-import { recordedAgentName, recordedNodeLabel, sessionIdFromAttributes, TRACE_ID_MINTED_ATTR } from './attributes.js'
-import { distinctSpans } from './span-identity.js'
+import { isRuntimeSteer, recordedAgentName, recordedNodeLabel, sessionIdFromAttributes, TRACE_ID_MINTED_ATTR } from './attributes.js'
+import { distinctSpans, spanKey } from './span-identity.js'
 import { dominantModel } from './execution.js'
 import type { OtlpSpan } from './otlp.js'
 import { SUBSTITUTED_FIELDS_ATTR } from './otlp-input.js'
@@ -19,7 +19,7 @@ import { resolveAdapter } from './registry.js'
 import { buildSpanRunTree } from './run-span-tree.js'
 import { STALL_MINUTES, STREAK_RUNS } from './session-measurements.js'
 
-export const BEHAVIOR_POLICY = { id: 'dl-ui-behavior-windows', version: 1 } as const
+export const BEHAVIOR_POLICY = { id: 'dl-ui-behavior-windows', version: 2 } as const
 const IDLE_S = STALL_MINUTES * 60
 /** One tool event explains at most this much activity; a claim is checked against the prior 15 min. */
 const SEG_CAP_S = 15 * 60
@@ -50,12 +50,18 @@ const COMMUNICATE_TOOLS = new Set(['steer_agent', 'spawn_worker', 'report_blocke
 /** A shell call that runs `fleet send [flags] <target>`: a message to another lane. */
 const FLEET_SEND_RE = /\bfleet send(?:\s+--?(?:id|reason)[= ]\S+|\s+--?[\w-]+)*\s+([\w.@:/-]+)/u
 const SHELL_TOOLS = new Set(['bash', 'execcommand', 'exec', 'shell'])
+// A foreground sleep at the start has a known duration. Shell text that merely mentions sleep,
+// backgrounds it or uses a computed duration supplies no such interval.
+const FOREGROUND_SLEEP = /^\s*(?:\/(?:usr\/)?bin\/)?sleep[ \t]+(\d+(?:\.\d+)?)([smhd]?)[ \t]*(?=;|&&|\n|$)/u
+const SLEEP_UNIT: Record<string, number> = { '': 1, s: 1, m: 60, h: 3600, d: 86400 }
+
 const ANOMALY_METRICS = ['calls_per_hour', 'fail_rate', 'idle_min', 'streaks', 'tokens_in'] as const
 const FALLBACK: Partial<Record<TraceLiveActionKind, BehaviorCategory>> = { verify: 'verifying', edit: 'implementing', read: 'exploring' }
 
 export type BehaviorCategory =
   | 'thinking' | 'inbound' | 'settled' | 'implementing' | 'process_files' | 'verifying' | 'integrating' | 'building'
   | 'exploring' | 'reviewing' | 'communicating' | 'running' | 'idle' | 'looping'
+type ElapsedCategory = BehaviorCategory | 'waiting'
 export type BehaviorFlagKind = 'check_edit' | 'test_delete' | 'test_edited_to_pass' | 'verification_capped' | 'claim_without_reading'
 type SpanFlag = BehaviorFlagKind | 'claim' | 'test_edit'
 /** One span's class: its category, the record-only flags it raised, and the detail the rules read. */
@@ -102,14 +108,14 @@ export interface BehaviorNode {
   readonly stopped_min?: number
   readonly span_id: string; readonly claims: number; readonly test_edits: number; readonly z: Record<string, number | null>
 }
-export interface BehaviorWindow { readonly node: string; readonly w: number; readonly from: number; readonly to: number; readonly category: BehaviorCategory; readonly span_ids: string[]; readonly calibrated: boolean }
+export interface BehaviorWindow { readonly node: string; readonly w: number; readonly from: number; readonly to: number; readonly category: BehaviorCategory; readonly waiting?: true; readonly span_ids: string[]; readonly calibrated: boolean }
 export interface BehaviorFlag { readonly kind: BehaviorFlagKind; readonly node: string; readonly at: number; readonly span: string; readonly detail: string; readonly edits?: string[] }
 export interface BehaviorStreak { readonly node: string; readonly command: string; readonly runs: number; readonly spans: string[]; readonly at: number | null }
 export interface BehaviorStall { readonly node: string; readonly at: number; readonly minutes: number; readonly after: string }
 export interface BehaviorAnomaly { readonly node: string; readonly metric: string; readonly value: number; readonly z: number; readonly span_id: string }
 export interface BehaviorDrift { readonly w: number; readonly from: number; readonly to: number; calls: number; failed: number; active: number }
 export interface BehaviorMailEdge { readonly kind: string; readonly from: string; readonly to: string | null; readonly at: number; readonly span: string; readonly ok: boolean; readonly detail: string; read_latency_min: number | null }
-export interface BehaviorMailSummary { readonly edges: number; readonly by_kind: Record<string, number>; readonly steers: number; readonly read: number; readonly p50_min: number | null; readonly p90_min: number | null; readonly max_min: number | null }
+export interface BehaviorMailSummary { readonly edges: number; readonly by_kind: Record<string, number>; readonly steers: number; readonly steer_spans?: number; readonly read: number; readonly p50_min: number | null; readonly p90_min: number | null; readonly max_min: number | null }
 export interface BehaviorResult {
   readonly policy: { readonly id: string; readonly version: number; readonly window_s: number }
   /** `stopped`, with the option of that name: each time the run was stopped between two generations, within t0 to t1. */
@@ -362,7 +368,7 @@ function groupNodes(spans: readonly OtlpSpan[], now: number, unknowns: Set<strin
 }
 
 type Mail = { readonly kind: string; readonly to: string | null }
-type Event = BehaviorSpanClass & { readonly t: number; readonly e: number; readonly cat: BehaviorCategory; readonly name: string; readonly tool: string; readonly call: boolean; readonly span: string; readonly ok: boolean; readonly llm: boolean; readonly tokens_in: number | null; readonly tokens_out: number | null; readonly mail: Mail | null }
+type Event = BehaviorSpanClass & { readonly t: number; readonly e: number; readonly waitSeconds: number; readonly cat: BehaviorCategory; readonly name: string; readonly tool: string; readonly call: boolean; readonly span: string; readonly ok: boolean; readonly llm: boolean; readonly tokens_in: number | null; readonly tokens_out: number | null; readonly mail: Mail | null }
 
 /** Whom a call messaged or started: a coordination call, a harness's own spawn or message (Codex `spawn_agent`, `send_message`, `followup_task`; a Claude Code subagent), or a `fleet send`. */
 function mailOf(span: OtlpSpan, cls: BehaviorSpanClass, parent: string | null): Mail | null {
@@ -383,12 +389,16 @@ function nodeEvents(n: RawNode): Event[] {
   const kinds = new Map(classifyLiveActions(n.spans).map((act) => [act.spanId, act.kind]))
   return n.spans.filter((s) => s.name !== 'session').map((s): Event => {
     const cls = classifySpan(s, kinds.get(s.span_id) ?? 'other')
-    return { ...cls, cat: cls.category, t: ts(s.start_time), e: ts(s.end_time || s.start_time), name: s.name, tool: toolKey(toolOf(s)), call: isRecordedToolCall(s), span: s.span_id, ok: !failed(s), llm: resolveSpanKind(s) === 'LLM',
+    const tool = toolKey(toolOf(s))
+    const input = SHELL_TOOLS.has(tool) ? parseInput(s.attributes['input.value']) : {}
+    const sleep = FOREGROUND_SLEEP.exec(String(input.command ?? input.cmd ?? ''))
+    const waitSeconds = sleep ? Number(sleep[1]) * SLEEP_UNIT[sleep[2]!]! : 0
+    return { ...cls, cat: cls.category, t: ts(s.start_time), e: ts(s.end_time || s.start_time), waitSeconds, name: s.name, tool, call: isRecordedToolCall(s), span: s.span_id, ok: !failed(s), llm: resolveSpanKind(s) === 'LLM',
       tokens_in: num(s.attributes['gen_ai.usage.input_tokens']), tokens_out: num(s.attributes['gen_ai.usage.output_tokens']), mail: mailOf(s, cls, n.parent) }
   }).sort((x, y) => x.t - y.t || x.span.localeCompare(y.span))
 }
 
-interface Segment { readonly a: number; readonly b: number; readonly cat: BehaviorCategory; readonly span: string }
+interface Segment { readonly a: number; readonly b: number; readonly cat: ElapsedCategory; readonly span: string }
 
 /**
  * An event explains the time until the next event (capped); a longer gap is idle, and a stall. A time the run was
@@ -403,10 +413,15 @@ function segments(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
   }
   ev.forEach((e, i) => {
     const nxt = i + 1 < ev.length ? ev[i + 1]!.t : n.end
-    const explained = e.cat !== 'thinking' ? Math.min(nxt, e.t + SEG_CAP_S) : Math.min(Math.max(e.e, e.t + 1), nxt)
+    // Only the elapsed foreground sleep is waiting. A following command can do real work.
+    const waitEnd = Math.min(e.e, e.t + e.waitSeconds, nxt)
+    const activeEnd = e.cat === 'thinking' ? Math.max(e.e, e.t + 1) : e.t + SEG_CAP_S
+    const explained = Math.min(nxt, e.waitSeconds > 0 ? e.e : activeEnd)
     // An act explains nothing past the stop that followed it.
     const end = stopped.find((pause) => pause.from > e.t && pause.from < explained)?.from ?? explained
-    if (end > e.t) segs.push({ a: e.t, b: end, cat: e.cat, span: e.span })
+    const activeStart = Math.max(e.t, Math.min(end, waitEnd))
+    if (activeStart > e.t) segs.push({ a: e.t, b: activeStart, cat: 'waiting', span: e.span })
+    if (end > activeStart) segs.push({ a: activeStart, b: end, cat: e.cat, span: e.span })
     let from = end
     for (const pause of stopped) {
       if (pause.to <= from || pause.from >= nxt) continue
@@ -472,8 +487,8 @@ function gamingFlags(ev: readonly Event[], nid: string): BehaviorFlag[] {
 }
 
 /** The calibrated precedence rule: a code edit makes the window implementing, else a verify command makes it verifying, else the category with the most seconds; a failing streak makes its window looping. */
-function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks: readonly BehaviorStreak[], t0: number, W: number, nwin: number): { cats: Array<BehaviorCategory | null>; spans: Array<Set<string>> } {
-  const sec = Array.from({ length: nwin }, () => new Map<BehaviorCategory, number>())
+function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks: readonly BehaviorStreak[], t0: number, W: number, nwin: number): { cats: Array<ElapsedCategory | null>; spans: Array<Set<string>> } {
+  const sec = Array.from({ length: nwin }, () => new Map<ElapsedCategory, number>())
   const seen = Array.from({ length: nwin }, () => new Set<BehaviorCategory>())
   const spans = Array.from({ length: nwin }, () => new Set<string>())
   for (const s of segs) {
@@ -487,7 +502,7 @@ function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks
     const w = Math.floor((e.t - t0) / W)
     if (w >= 0 && w < nwin) { seen[w]!.add(e.cat); spans[w]!.add(e.span) }
   }
-  const cats = new Array<BehaviorCategory | null>(nwin).fill(null)
+  const cats = new Array<ElapsedCategory | null>(nwin).fill(null)
   for (let w = 0; w < nwin; w++) {
     if (seen[w]!.has('implementing') || seen[w]!.has('integrating')) cats[w] = 'implementing'
     else if (seen[w]!.has('verifying')) cats[w] = 'verifying'
@@ -519,12 +534,12 @@ function readLatency(edges: BehaviorMailEdge[], turnStarts: ReadonlyMap<string, 
   }
 }
 
-function mailSummary(edges: readonly BehaviorMailEdge[]): BehaviorMailSummary {
+function mailSummary(edges: readonly BehaviorMailEdge[], steerSpans: number): BehaviorMailSummary {
   const byKind: Record<string, number> = {}
   for (const e of edges) byKind[e.kind] = (byKind[e.kind] || 0) + 1
   const lat = edges.map((e) => e.read_latency_min).filter((v): v is number => v != null).sort((a, b) => a - b)
   const at = (q: number): number | null => (lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * q))]! : null)
-  return { edges: edges.length, by_kind: byKind, steers: edges.filter((e) => e.kind === 'steer_agent').length, read: lat.length, p50_min: at(0.5), p90_min: at(0.9), max_min: at(1) }
+  return { edges: edges.length, by_kind: byKind, steers: (byKind.steer_agent ?? 0) + (byKind.steer ?? 0), steer_spans: steerSpans, read: lat.length, p50_min: at(0.5), p90_min: at(0.9), max_min: at(1) }
 }
 
 const median = (xs: readonly number[]): number => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2 }
@@ -550,14 +565,14 @@ function anomalies(outNodes: readonly BehaviorNode[]): BehaviorAnomaly[] {
   return found
 }
 
-function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArray<BehaviorCategory | null>>, t0: number, W: number, nwin: number): BehaviorDrift[] {
+function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArray<ElapsedCategory | null>>, t0: number, W: number, nwin: number): BehaviorDrift[] {
   const rows: BehaviorDrift[] = Array.from({ length: nwin }, (_, w) => ({ w, from: t0 + w * W, to: t0 + (w + 1) * W, calls: 0, failed: 0, active: 0 }))
   for (const m of read.flatMap((r) => r.marks)) {
     const w = Math.floor((m.t - t0) / W)
     if (m.ok === undefined || w < 0 || w >= nwin) continue
     rows[w]!.calls += 1; rows[w]!.failed += m.ok ? 0 : 1
   }
-  for (const c of cats.values()) c.forEach((cat, w) => { if (cat != null && cat !== 'idle') rows[w]!.active += 1 })
+  for (const c of cats.values()) c.forEach((cat, w) => { if (cat != null && cat !== 'idle' && cat !== 'waiting') rows[w]!.active += 1 })
   return rows
 }
 
@@ -565,7 +580,22 @@ function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArra
 interface Mark { readonly t: number; readonly cat: BehaviorCategory; readonly span: string; readonly ok?: boolean }
 /** A node once its spans are read: its row as read alone, and what the run's windows, links and read latency need. */
 interface ReadNode { readonly node: BehaviorNode; readonly n: Omit<RawNode, 'spans'>; readonly marks: Mark[]; readonly segs: Segment[]; readonly streaks: BehaviorStreak[]; readonly turns: number[] }
-interface Accumulator { flags: BehaviorFlag[]; streaks: BehaviorStreak[]; stalls: BehaviorStall[]; edges: BehaviorMailEdge[]; spawned: Map<string, Spawn> }
+interface Accumulator { flags: BehaviorFlag[]; streaks: BehaviorStreak[]; stalls: BehaviorStall[]; edges: BehaviorMailEdge[]; steers: Map<string, BehaviorMailEdge>; steerSpans: Set<string>; spawned: Map<string, Spawn> }
+
+// A Runtime request can appear in the OTLP of every session after re-entry. Its operation
+// belongs to the run and target. The containing session is neither its sender nor proof of a read.
+function recordSteer(span: OtlpSpan, acc: Accumulator): void {
+  const a = span.attributes
+  const physical = spanKey(span.trace_id, span.span_id)
+  acc.steerSpans.add(physical)
+  const run = str(a['tangle.run.id'])
+  const target = str(a['tangle.node.id']) ?? sessionIdFromAttributes(a)
+  const operation = str(a['agent.operation.id'])
+  const key = operation && run ? JSON.stringify([run, target, operation]) : physical
+  if (acc.steers.has(key)) return
+  acc.steers.set(key, { kind: 'steer', from: str(a['tangle.steer.source']) ?? str(a['tangle.actor']) ?? 'unknown',
+    to: target ?? null, at: ts(span.start_time), span: span.span_id, ok: !failed(span), detail: operation ?? '', read_latency_min: null })
+}
 
 function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<string>, actsBefore: number | undefined, stopped: readonly BehaviorStoppedInterval[] | undefined): ReadNode {
   const ev = nodeEvents({ ...n, spans })
@@ -580,7 +610,7 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
   const stoppedS = stopped === undefined ? 0 : stoppedWithin(n.start, n.end, stopped)
   const hours = Math.max((n.end - n.start - stoppedS) / 3600, 1 / 60)
   const known = ev.filter((e) => e.tokens_in != null)
-  const lastActive = [...segs].reverse().find((s) => s.cat !== 'idle')
+  const lastActive = [...segs].reverse().map(s => s.cat).find(cat => cat !== 'idle' && cat !== 'waiting')
   const node: BehaviorNode = {
     agent_id: recordedAgentId(n.id, spans, unknowns),
     id: n.id, label: n.label, parent: n.parent, depth: n.depth, state: n.state, profile: n.profile, model: n.model, harness: n.harness,
@@ -588,7 +618,7 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
     tool_calls: calls.length, failed: failedCalls.length, fail_rate: calls.length ? round(failedCalls.length / calls.length, 3) : null,
     calls_per_hour: round(calls.length / hours, 1), idle_min: round((byCat.idle || 0) / 60, 1), streaks: streaks.length, llm_turns: ev.filter((e) => e.llm).length,
     tokens_in: known.length ? known.reduce((a, e) => a + e.tokens_in!, 0) : null, tokens_out: known.length ? ev.reduce((a, e) => a + (e.tokens_out || 0), 0) : null,
-    tokens_known_turns: known.length, last_cat: lastActive ? lastActive.cat : null,
+    tokens_known_turns: known.length, last_cat: lastActive ?? null,
     last_act: ev.length ? ev.reduce((max, e) => Math.max(max, e.e), ev[0]!.e) : null,
     ...(actsBefore === undefined ? {} : { last_act_before: ev.reduce<number | null>((max, e) => (e.e < actsBefore && (max === null || e.e > max) ? e.e : max), null) }),
     ...(stopped === undefined ? {} : { stopped_min: round(stoppedS / 60, 1) }),
@@ -643,27 +673,34 @@ function runResult(read: readonly ReadNode[], acc: Accumulator, W: number, spanC
   const [t0, t1] = [Math.min(...outNodes.map((n) => n.start)), Math.max(...outNodes.map((n) => n.end))]
   const nwin = Math.floor((t1 - t0) / W) + 1
   const windows: BehaviorWindow[] = []
-  const cats = new Map<string, Array<BehaviorCategory | null>>()
+  const cats = new Map<string, Array<ElapsedCategory | null>>()
   for (const r of read) {
     const { cats: nodeCats, spans } = windowCategories(r.marks, r.segs, r.streaks, t0, W, nwin)
     cats.set(r.node.id, nodeCats)
     nodeCats.forEach((category, w) => {
-      if (category != null) windows.push({ node: r.node.id, w, from: t0 + w * W, to: t0 + (w + 1) * W, category, span_ids: [...spans[w]!], calibrated: isCalibrated(category) })
+      if (category == null) return
+      // A measured wait is a nonworking window with an explicit source span.
+      // Keep the public category vocabulary compatible with existing readers.
+      const waiting = category === 'waiting'
+      windows.push({ node: r.node.id, w, from: t0 + w * W, to: t0 + (w + 1) * W,
+        category: waiting ? 'idle' : category, ...(waiting ? { waiting: true } : {}),
+        span_ids: [...spans[w]!], calibrated: isCalibrated(category) })
     })
   }
-  readLatency(acc.edges, new Map(read.map((r) => [r.node.id, r.turns])))
+  const edges = [...acc.edges, ...acc.steers.values()].sort((a, b) => a.at - b.at || a.span.localeCompare(b.span))
+  readLatency(edges, new Map(read.map((r) => [r.node.id, r.turns])))
   return {
     policy: { ...BEHAVIOR_POLICY, window_s: W },
     run: { t0, t1, n_windows: nwin, spans: spanCount, ...(stopped === undefined ? {} : { stopped: stopped.filter((pause) => pause.to > t0) }) },
     nodes: outNodes, windows,
     flags: acc.flags, streaks: acc.streaks, stalls: acc.stalls, anomalies: anomalies(outNodes), drift: drift(read, cats, t0, W, nwin),
-    mail: { edges: acc.edges, summary: mailSummary(acc.edges) }, coverage: { ...coverage, unknowns: [...unknowns].sort() }, calibration: BEHAVIOR_CALIBRATION,
+    mail: { edges, summary: mailSummary(edges, acc.steerSpans.size) }, coverage: { ...coverage, unknowns: [...unknowns].sort() }, calibration: BEHAVIOR_CALIBRATION,
   }
 }
 
 /** Behavior over spans handed in a session at a time: each `add` reads its nodes and keeps only what the run-wide pass needs, so a week of sessions is never held at once. */
 export function behaviorReader({ windowMs = 300_000, now = Date.now() / 1000, actsBefore, stopped: given }: BehaviorOptions = {}): { add(spans: readonly OtlpSpan[]): void; result(sourceGaps?: readonly string[]): BehaviorResult } {
-  const acc: Accumulator = { flags: [], streaks: [], stalls: [], edges: [], spawned: new Map() }
+  const acc: Accumulator = { flags: [], streaks: [], stalls: [], edges: [], steers: new Map(), steerSpans: new Set(), spawned: new Map() }
   const stopped = given === undefined ? undefined : [...given].filter((pause) => pause.to > pause.from).sort((a, b) => a.from - b.from)
   const read: ReadNode[] = []
   let spanCount = 0
@@ -679,9 +716,14 @@ export function behaviorReader({ windowMs = 300_000, now = Date.now() / 1000, ac
       spanCount += spans.length
       unplaced += distinct.length - spans.length
       observedCalls += distinct.filter(isRecordedToolCall).length
-      // A Codex lifecycle span stands for another session's thread (a child it spawned, or the parent it answered),
-      // whose records are in that session's file: that session is the node, never a callless stand-in.
-      for (const n of groupNodes(spans, now, topologyGaps, stopped ?? [])) {
+      // External requests can arrive while a tool is running. They do not end its activity interval.
+      const activity = spans.filter(span => {
+        if (!isRuntimeSteer(span)) return true
+        if (!isInheritedSpan(span.attributes)) recordSteer(span, acc)
+        return false
+      })
+      // A Codex lifecycle span stands for a session whose records are in that thread's file.
+      for (const n of groupNodes(activity, now, topologyGaps, stopped ?? [])) {
         if (n.thread === null || n.spans.some(isRecordedToolCall)) {
           read.push(readNode(n, acc, topologyGaps, actsBefore, stopped))
         }
@@ -739,7 +781,7 @@ export function renderBehaviorText(r: BehaviorResult): string {
   lines.push(`anomalies (|z| >= ${Z_BAR}): ${r.anomalies.length}`, ...r.anomalies.map((a) => `  ${a.node} ${a.metric}=${a.value} z=${a.z}`))
   for (const s of r.streaks) lines.push(`streak ${s.node} ${s.runs}x failed at ${s.at === null ? '?' : hhmm(s.at)}: ${oneLine(s.command)}`)
   const m = r.mail.summary
-  lines.push(`mail: ${m.edges} edges (${Object.entries(m.by_kind).map(([k, v]) => `${k} ${v}`).join(', ')}); steers ${m.steers}, read ${m.read}, read latency p50 ${m.p50_min}m p90 ${m.p90_min}m max ${m.max_min}m`)
+  lines.push(`mail: ${m.edges} edges (${Object.entries(m.by_kind).map(([k, v]) => `${k} ${v}`).join(', ')}); steers ${m.steers}${m.steer_spans ? ` (${m.steer_spans} request spans)` : ''}, read ${m.read}, read latency p50 ${m.p50_min}m p90 ${m.p90_min}m max ${m.max_min}m`)
   const table = (Object.keys(HELDOUT) as BehaviorCalibratedClass[]).map((c) => (r.calibration[c].calibrated ? `${c} auc ${round(r.calibration[c].auc!, 2)} (n=${r.calibration[c].gold})` : `${c} uncalibrated (n=${r.calibration[c].gold})`))
   lines.push(`calibration ${r.calibration.policy}: ${table.join('; ')}`)
   return lines.join('\n')

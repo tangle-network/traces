@@ -95,7 +95,7 @@ describe('a Discovery run by its id', () => {
     expect(text.stdout).toContain('Runtime root stream 103m (last event 00:10Z tool_result, seq 21177)')
     expect(text.stdout).toMatch(/quiet before the stop request 01:53Z: .*14\.1m after it \(last act 02:08Z\)/u)
     expect(text.stdout).toContain('settle record: wall 3.5 h · tokens at least 2.09M')
-    expect(text.stdout).toMatch(/^behavior dl-ui-behavior-windows@1, window 5m, /mu)
+    expect(text.stdout).toMatch(/^behavior dl-ui-behavior-windows@2, window 5m, /mu)
 
     const analyzed = await runCli(['analyze', KISSING], { env })
     expect(analyzed.code, analyzed.stderr).toBe(0)

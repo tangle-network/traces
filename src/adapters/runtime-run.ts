@@ -5,7 +5,7 @@ import { readSessionInput } from '@tangle-network/harness-sessions'
 import { FileResultBlobStore, captureBoundHarnessTranscript, contentAddress, harnessTranscriptArtifact, materializeTreeView, readSpawnJournal, type HarnessTranscriptArtifact, type HarnessTranscriptBinding, type HarnessTranscriptEvidence, type SpawnEvent } from '@tangle-network/agent-runtime/kernel'
 import { HarnessSessionsAdapter } from './harness-sessions.js'
 import { deriveHexId } from '@tangle-network/agent-trace-contract'
-import { ATTR, RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SOURCE_MISSING_CHANNELS_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, sessionIdFromAttributes } from '../attributes.js'
+import { ATTR, RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SOURCE_MISSING_CHANNELS_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, isRuntimeSteer, sessionIdFromAttributes } from '../attributes.js'
 import { span, type OtlpSpan } from '../otlp.js'
 import { SUBSTITUTED_FIELDS_ATTR, type OtlpInput } from '../otlp-input.js'
 import { readConsistentOtlpInput } from '../otlp-measurement.js'
@@ -61,7 +61,10 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
       separateSessions++
       unplacedSessions.add(bridgeSessions.get(key))
     }
-    else if (owner) included.add(owner)
+    else if (owner) {
+      // A supervisor request supplies no native activity or driver usage for its target.
+      if (!isRuntimeSteer(item)) included.add(owner)
+    }
     else {
       unidentified++
       if (selected) continue
@@ -75,7 +78,7 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
   for (const item of retained.spans) {
     const owner = owners.get(spanKey(item.trace_id, item.span_id))
     const end = Date.parse(item.end_time)
-    if (typeof owner !== 'string') continue
+    if (typeof owner !== 'string' || isRuntimeSteer(item)) continue
     if (Number.isFinite(end)) exportedUntil.set(owner, Math.max(exportedUntil.get(owner) ?? end, end))
     const session = item.parent_span_id ? undefined : sessionIdFromAttributes(item.attributes)
     if (session && !exportedSessions.has(owner)) exportedSessions.set(owner, session)
@@ -84,7 +87,7 @@ export async function readRuntimeRunSpans(runDir: string, expectedRunId?: string
   spans.push(...live.spans)
   for (const node of live.nodes) included.add(node)
   for (const issue of live.unknowns) unknowns.add(issue)
-  if (!selected && included.size === 0) return {
+  if (!selected && included.size === 0 && spans.some(item => !isRuntimeSteer(item))) return {
     spans, retained, unknowns: [...unbound, 'Retained OTLP identities could not be joined to journal nodes; journal usage is excluded.'],
   }
   if (overlaps) unknowns.add(`Bound native captures supersede ${overlaps} of ${retained.spans.length} retained OTLP spans.`)
@@ -161,7 +164,10 @@ function retainedOwners(spans: readonly OtlpSpan[], nodes: Set<string>, runId: u
         .some((id) => typeof id === 'string' && native?.sessions.has(id)) ||
         (typeof attrs['cli_bridge.run.id'] === 'string' && native?.requests.has(attrs['cli_bridge.run.id']))
       if (typeof node === 'string') {
-        if (native?.nodes.has(node)) owner = CAPTURED
+        // A bound transcript supersedes its native actions. Its supervisor's separately emitted
+        // requests survive unless the capture actually carries that span.
+        if (root === runId && nodes.has(node) && isRuntimeSteer(item) && !nativeSpans.has(key)) owner = node
+        else if (native?.nodes.has(node)) owner = CAPTURED
         else if (!bound && (nodes.has(node) || (typeof runId === 'string' && root === runId))) owner = node
         break
       }

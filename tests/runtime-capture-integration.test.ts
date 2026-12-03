@@ -142,6 +142,17 @@ it('selects bound native records over Bridge requests, deduplicates reentry, and
     expect(disjoint.find((item) => item.attributes['traces.runtime.node_id'] === 'journal-sibling')?.attributes[SESSION_TOTAL_INPUT_ATTR]).toBeUndefined()
     await rm(separateFile)
     await rm(join(dir, 'team.otlp.jsonl'))
+    // The operator's request belongs to the supervisor, even when its recipient has a bound capture.
+    const requestFile = join(dir, 'request.otlp.jsonl')
+    await writeFile(requestFile, serializeSpans([span({ traceId, spanId: '5'.repeat(16), name: 'steer', kind: 'CHAIN', startTime: at,
+      extra: { 'tangle.run.id': root, 'tangle.node.id': bindings[0]!.node!.nodeId,
+        'agent.operation.id': 'operator-request', 'tangle.steer.source': 'operator' } })]))
+    const withRequest = await readRefSpans(dir)
+    expect(withRequest.some(item => item.name === 'runtime.agent' && item.attributes['traces.runtime.node_id'] === bindings[0]!.node!.nodeId)).toBe(true)
+    const behavior = await runCli(['behavior', dir, '--format', 'json'])
+    expect(behavior.code, behavior.stderr).toBe(0)
+    expect(JSON.parse(behavior.stdout).mail.summary).toMatchObject({ steers: 1, steer_spans: 1 })
+    await rm(requestFile)
     // A capture claims bytes, so losing them is an error, never permission to use request-only spans.
     await rm(join(dir, 'blobs'), { recursive: true })
     const missing = await runCli(['facts', dir, '--format', 'json', '--no-content'])
