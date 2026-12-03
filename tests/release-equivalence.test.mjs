@@ -43,7 +43,7 @@ it('exempts a release whose traces-arm outputs are identical, and only that rele
       writeFileSync(join(clone, 'package.json'), `${JSON.stringify({ ...pkg, version: VERSION }, null, 2)}\n`)
       writeFileSync(join(clone, `docs/release-${VERSION}.md`), `# Traces ${VERSION}\n\n${facts}\n${EQUIVALENT}\n`)
       git('add', '-A')
-      git('-c', 'user.name=release-test', '-c', 'user.email=release-test@invalid', 'commit', '-q', '-m', name)
+      git('-c', 'core.hooksPath=/dev/null', '-c', 'user.name=release-test', '-c', 'user.email=release-test@invalid', 'commit', '-q', '-m', name)
     }
     const check = () => checkAuditNotes(clone, VERSION, canonical)
 
@@ -61,7 +61,7 @@ it('exempts a release whose traces-arm outputs are identical, and only that rele
     }
     expect(wanted).toMatch(new RegExp(`^${EQUIVALENT.replaceAll('.', '\\.')} Affected paths since ${base}: \\[.*"src/version\\.ts".*\\]; outputs ${base} sha256:([0-9a-f]{64}), HEAD sha256:\\1$`, 'u'))
     writeFileSync(join(clone, `docs/release-${VERSION}.md`), `# Traces ${VERSION}\n\n${facts}\n${wanted}\n`)
-    git('-c', 'user.name=release-test', '-c', 'user.email=release-test@invalid', 'commit', '-q', '-a', '--amend', '--no-edit')
+    git('-c', 'core.hooksPath=/dev/null', '-c', 'user.name=release-test', '-c', 'user.email=release-test@invalid', 'commit', '-q', '-a', '--amend', '--no-edit')
     expect(check()).toBe(`${facts}\n${wanted}`)
     console.log(JSON.stringify({ kind: 'u11-equivalence-proof', case: 'comment-only', line: wanted }))
 
