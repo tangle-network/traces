@@ -56,7 +56,7 @@ interface Run {
 }
 
 /** Run a command to completion; past `timeoutMs` its whole process group (an agent and its shells) is stopped. */
-function run(command: string, argv: readonly string[], options: { cwd?: string; env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Run> {
+export function run(command: string, argv: readonly string[], options: { cwd?: string; env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Run> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, argv, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     const out: Buffer[] = []
@@ -73,7 +73,7 @@ function run(command: string, argv: readonly string[], options: { cwd?: string; 
 }
 
 /** A home whose Codex and Claude Code stores are the fixture tree's, so traces reads the fixtures and nothing else. */
-async function storeHome(root: string, dir: string): Promise<NodeJS.ProcessEnv> {
+export async function storeHome(root: string, dir: string): Promise<NodeJS.ProcessEnv> {
   await mkdir(join(dir, 'home', '.codex'), { recursive: true })
   await mkdir(join(dir, 'home', '.claude'), { recursive: true })
   await symlink(join(root, 'codex', 'sessions'), join(dir, 'home', '.codex', 'sessions'))
@@ -121,6 +121,9 @@ interface FactsReading {
   commands(session: BenchSessionId, pattern: string): Match[]
 }
 
+/** The `--match` searches the facts arm runs, by session. */
+export const FACTS_SEARCHES: ReadonlyArray<readonly [BenchSessionId, string]> = [['codex-operator', '^labctl status\\b'], ['codex-operator', '^labctl run\\b']]
+
 async function readFacts(options: ArmOptions): Promise<FactsReading> {
   const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, NO_COLOR: '1', ...await storeHome(options.root, join(options.work, 'facts')) }
   const facts = async (argv: readonly string[]): Promise<unknown> => {
@@ -134,8 +137,7 @@ async function readFacts(options: ArmOptions): Promise<FactsReading> {
     sheets.set(session.id, (await facts([pathOf(session.id)]) as { sessions: Sheet[] }).sessions[0]!)
   }
   const searches = new Map<string, Match[]>()
-  const patterns: Array<[BenchSessionId, string]> = [['codex-operator', '^labctl status\\b'], ['codex-operator', '^labctl run\\b']]
-  for (const [session, pattern] of patterns) {
+  for (const [session, pattern] of FACTS_SEARCHES) {
     const { matches } = await facts([pathOf(session), '--match', pattern]) as { matches: Match[] }
     searches.set(`${session}\0${pattern}`, matches.filter((match) => match.kind === 'command'))
   }
