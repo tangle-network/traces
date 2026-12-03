@@ -38,6 +38,23 @@ const row = (name: string, kind: string, spanId: string, extra: Record<string, u
 })
 
 describe('traces behavior', () => {
+  it('counts the shell at start and credits work only after an observed foreground wait', async () => {
+    // Controlled variations of the retained Runtime shell and supervisor spans in behavior-runtime-steers.
+    // The third shell overlaps another tool which actually edits before that sleep completes.
+    const file = join(dirname(FIXTURE), 'behavior-foreground-sleep.otlp.jsonl')
+    const cli = await runCli(['behavior', file, '--format', 'json'], { env })
+    expect(cli.code, cli.stderr).toBe(0)
+    const result = JSON.parse(cli.stdout) as BehaviorResult
+    const categories = (node: string) => result.windows.filter(w => w.node === node)
+      .map(w => [w.w, w.category, w.waiting ?? false, w.calibrated])
+    const wait = (w: number) => [w, 'idle', true, false]
+    expect(categories('completed')).toEqual([wait(0), wait(1), [2, 'verifying', false, true]])
+    expect(categories('cancelled')).toEqual([wait(0)])
+    expect(categories('overlap')).toEqual([wait(0), [1, 'implementing', false, true]])
+    expect(result.drift.map(w => [w.calls, w.failed, w.active])).toEqual([[3, 2, 0], [1, 0, 1], [0, 0, 1]])
+    expect(result.mail.summary).toMatchObject({ steers: 1, steer_spans: 1, read: 0 })
+  })
+
   it('counts Runtime steer requests across re-entry while the receiving worker polls a child', async () => {
     // Two retained sessions exported the same operator request. A keeper request arrived during
     // a ten-minute sleep. IDs, command arguments and message contents were redacted from this cut.
