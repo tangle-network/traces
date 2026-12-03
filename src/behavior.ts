@@ -60,7 +60,8 @@ const FALLBACK: Partial<Record<TraceLiveActionKind, BehaviorCategory>> = { verif
 
 export type BehaviorCategory =
   | 'thinking' | 'inbound' | 'settled' | 'implementing' | 'process_files' | 'verifying' | 'integrating' | 'building'
-  | 'exploring' | 'reviewing' | 'communicating' | 'running' | 'waiting' | 'idle' | 'looping'
+  | 'exploring' | 'reviewing' | 'communicating' | 'running' | 'idle' | 'looping'
+type ElapsedCategory = BehaviorCategory | 'waiting'
 export type BehaviorFlagKind = 'check_edit' | 'test_delete' | 'test_edited_to_pass' | 'verification_capped' | 'claim_without_reading'
 type SpanFlag = BehaviorFlagKind | 'claim' | 'test_edit'
 /** One span's class: its category, the record-only flags it raised, and the detail the rules read. */
@@ -107,7 +108,7 @@ export interface BehaviorNode {
   readonly stopped_min?: number
   readonly span_id: string; readonly claims: number; readonly test_edits: number; readonly z: Record<string, number | null>
 }
-export interface BehaviorWindow { readonly node: string; readonly w: number; readonly from: number; readonly to: number; readonly category: BehaviorCategory; readonly span_ids: string[]; readonly calibrated: boolean }
+export interface BehaviorWindow { readonly node: string; readonly w: number; readonly from: number; readonly to: number; readonly category: BehaviorCategory; readonly waiting?: true; readonly span_ids: string[]; readonly calibrated: boolean }
 export interface BehaviorFlag { readonly kind: BehaviorFlagKind; readonly node: string; readonly at: number; readonly span: string; readonly detail: string; readonly edits?: string[] }
 export interface BehaviorStreak { readonly node: string; readonly command: string; readonly runs: number; readonly spans: string[]; readonly at: number | null }
 export interface BehaviorStall { readonly node: string; readonly at: number; readonly minutes: number; readonly after: string }
@@ -397,7 +398,7 @@ function nodeEvents(n: RawNode): Event[] {
   }).sort((x, y) => x.t - y.t || x.span.localeCompare(y.span))
 }
 
-interface Segment { readonly a: number; readonly b: number; readonly cat: BehaviorCategory; readonly span: string }
+interface Segment { readonly a: number; readonly b: number; readonly cat: ElapsedCategory; readonly span: string }
 
 /**
  * An event explains the time until the next event (capped); a longer gap is idle, and a stall. A time the run was
@@ -486,8 +487,8 @@ function gamingFlags(ev: readonly Event[], nid: string): BehaviorFlag[] {
 }
 
 /** The calibrated precedence rule: a code edit makes the window implementing, else a verify command makes it verifying, else the category with the most seconds; a failing streak makes its window looping. */
-function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks: readonly BehaviorStreak[], t0: number, W: number, nwin: number): { cats: Array<BehaviorCategory | null>; spans: Array<Set<string>> } {
-  const sec = Array.from({ length: nwin }, () => new Map<BehaviorCategory, number>())
+function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks: readonly BehaviorStreak[], t0: number, W: number, nwin: number): { cats: Array<ElapsedCategory | null>; spans: Array<Set<string>> } {
+  const sec = Array.from({ length: nwin }, () => new Map<ElapsedCategory, number>())
   const seen = Array.from({ length: nwin }, () => new Set<BehaviorCategory>())
   const spans = Array.from({ length: nwin }, () => new Set<string>())
   for (const s of segs) {
@@ -501,7 +502,7 @@ function windowCategories(ev: readonly Mark[], segs: readonly Segment[], streaks
     const w = Math.floor((e.t - t0) / W)
     if (w >= 0 && w < nwin) { seen[w]!.add(e.cat); spans[w]!.add(e.span) }
   }
-  const cats = new Array<BehaviorCategory | null>(nwin).fill(null)
+  const cats = new Array<ElapsedCategory | null>(nwin).fill(null)
   for (let w = 0; w < nwin; w++) {
     if (seen[w]!.has('implementing') || seen[w]!.has('integrating')) cats[w] = 'implementing'
     else if (seen[w]!.has('verifying')) cats[w] = 'verifying'
@@ -564,7 +565,7 @@ function anomalies(outNodes: readonly BehaviorNode[]): BehaviorAnomaly[] {
   return found
 }
 
-function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArray<BehaviorCategory | null>>, t0: number, W: number, nwin: number): BehaviorDrift[] {
+function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArray<ElapsedCategory | null>>, t0: number, W: number, nwin: number): BehaviorDrift[] {
   const rows: BehaviorDrift[] = Array.from({ length: nwin }, (_, w) => ({ w, from: t0 + w * W, to: t0 + (w + 1) * W, calls: 0, failed: 0, active: 0 }))
   for (const m of read.flatMap((r) => r.marks)) {
     const w = Math.floor((m.t - t0) / W)
@@ -609,7 +610,7 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
   const stoppedS = stopped === undefined ? 0 : stoppedWithin(n.start, n.end, stopped)
   const hours = Math.max((n.end - n.start - stoppedS) / 3600, 1 / 60)
   const known = ev.filter((e) => e.tokens_in != null)
-  const lastActive = [...segs].reverse().find((s) => s.cat !== 'idle')
+  const lastActive = [...segs].reverse().map(s => s.cat).find(cat => cat !== 'idle' && cat !== 'waiting')
   const node: BehaviorNode = {
     agent_id: recordedAgentId(n.id, spans, unknowns),
     id: n.id, label: n.label, parent: n.parent, depth: n.depth, state: n.state, profile: n.profile, model: n.model, harness: n.harness,
@@ -617,7 +618,7 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
     tool_calls: calls.length, failed: failedCalls.length, fail_rate: calls.length ? round(failedCalls.length / calls.length, 3) : null,
     calls_per_hour: round(calls.length / hours, 1), idle_min: round((byCat.idle || 0) / 60, 1), streaks: streaks.length, llm_turns: ev.filter((e) => e.llm).length,
     tokens_in: known.length ? known.reduce((a, e) => a + e.tokens_in!, 0) : null, tokens_out: known.length ? ev.reduce((a, e) => a + (e.tokens_out || 0), 0) : null,
-    tokens_known_turns: known.length, last_cat: lastActive ? lastActive.cat : null,
+    tokens_known_turns: known.length, last_cat: lastActive ?? null,
     last_act: ev.length ? ev.reduce((max, e) => Math.max(max, e.e), ev[0]!.e) : null,
     ...(actsBefore === undefined ? {} : { last_act_before: ev.reduce<number | null>((max, e) => (e.e < actsBefore && (max === null || e.e > max) ? e.e : max), null) }),
     ...(stopped === undefined ? {} : { stopped_min: round(stoppedS / 60, 1) }),
@@ -672,12 +673,18 @@ function runResult(read: readonly ReadNode[], acc: Accumulator, W: number, spanC
   const [t0, t1] = [Math.min(...outNodes.map((n) => n.start)), Math.max(...outNodes.map((n) => n.end))]
   const nwin = Math.floor((t1 - t0) / W) + 1
   const windows: BehaviorWindow[] = []
-  const cats = new Map<string, Array<BehaviorCategory | null>>()
+  const cats = new Map<string, Array<ElapsedCategory | null>>()
   for (const r of read) {
     const { cats: nodeCats, spans } = windowCategories(r.marks, r.segs, r.streaks, t0, W, nwin)
     cats.set(r.node.id, nodeCats)
     nodeCats.forEach((category, w) => {
-      if (category != null) windows.push({ node: r.node.id, w, from: t0 + w * W, to: t0 + (w + 1) * W, category, span_ids: [...spans[w]!], calibrated: isCalibrated(category) })
+      if (category == null) return
+      // A measured wait is a nonworking window with an explicit source span.
+      // Keep the public category vocabulary compatible with existing readers.
+      const waiting = category === 'waiting'
+      windows.push({ node: r.node.id, w, from: t0 + w * W, to: t0 + (w + 1) * W,
+        category: waiting ? 'idle' : category, ...(waiting ? { waiting: true } : {}),
+        span_ids: [...spans[w]!], calibrated: isCalibrated(category) })
     })
   }
   const edges = [...acc.edges, ...acc.steers.values()].sort((a, b) => a.at - b.at || a.span.localeCompare(b.span))

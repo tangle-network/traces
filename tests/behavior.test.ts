@@ -50,7 +50,7 @@ describe('traces behavior', () => {
       ['discovery-lab/operator', 'root', null], ['discovery-lab/keeper/live-feedback', 'root', null],
     ])
     expect(report.nodes.find(node => node.tool_calls === 1)?.by_cat.waiting).toBe(10)
-    expect(report.windows.some(window => window.category === 'waiting' && !window.calibrated)).toBe(true)
+    expect(report.windows.some(window => window.category === 'idle' && window.waiting && !window.calibrated && window.span_ids.length > 0)).toBe(true)
   })
 
   it('keeps native session identity and links a coordinating actor only when the selected spans agree', async () => {
