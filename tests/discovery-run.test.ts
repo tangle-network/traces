@@ -30,10 +30,11 @@
  *   reasoning and tool output text is replaced, and a tool input keeps only paths, patterns and a shell
  *   command's first 160 characters.
  */
-import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { zstdCompressSync } from 'node:zlib'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { CLI, runCli } from './run-cli.js'
 
@@ -347,4 +348,33 @@ describe('a Discovery run whose sessions are not exported yet', () => {
     ]))
     expect(unknowns.some((line) => line.startsWith('communicator-r1:'))).toBe(false)
   }, 120_000)
+
+  it('reads a finished execution Discovery kept as one zstd frame as it reads the plain stream, and the plain file when both exist', async () => {
+    const roots = await mkdtemp(join(tmpdir(), 'traces-live-zst-'))
+    try {
+      await cp(join(LIVE, KISSING), join(roots, KISSING), { recursive: true })
+      const base = join(roots, KISSING, 'evidence', 'live-stream')
+      let packed = 0
+      for (const folder of (await readdir(base)).filter((name) => name !== 'state.json')) {
+        for (const file of await readdir(join(base, folder))) {
+          const path = join(base, folder, file)
+          await writeFile(`${path}.zst`, zstdCompressSync(await readFile(path)))
+          // One stream keeps both forms, as a crash between Discovery's rename and unlink leaves it: the plain file is read.
+          if (folder.endsWith('%3As0')) await writeFile(`${path}.zst`, 'not a zstd frame')
+          else { await rm(path); packed += 1 }
+        }
+      }
+      expect(packed).toBeGreaterThan(4)
+      const at = (roots: string) => ({ ...live(), XDG_STATE_HOME: join(roots, '.state'), TRACES_RUN_ROOTS: roots })
+      for (const command of ['behavior', 'facts']) {
+        const plain = await runCli([command, KISSING, '--format', 'json'], { env: live() })
+        const zst = await runCli([command, KISSING, '--format', 'json'], { env: at(roots) })
+        expect(zst.code, zst.stderr).toBe(0)
+        // A facts report says when it was made; everything else is the same.
+        const { generatedAt: _zst, ...read } = JSON.parse(zst.stdout.replaceAll(roots, LIVE))
+        const { generatedAt: _plain, ...expected } = JSON.parse(plain.stdout)
+        expect(read, command).toEqual(expected)
+      }
+    } finally { await rm(roots, { recursive: true, force: true }) }
+  }, 180_000)
 })

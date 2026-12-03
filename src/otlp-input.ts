@@ -234,8 +234,12 @@ async function otlpDirectoriesUnder(dir: string): Promise<string[]> {
   return dirs
 }
 
+/** A Discovery run's finished live stream, kept compressed (`evidence/live-stream/<agent>/<execution>.jsonl.zst`): Sandbox events, never spans. */
+const DISCOVERY_LIVE_STREAM = /(?:^|[\\/])evidence[\\/]live-stream[\\/][^\\/]+[\\/][^\\/]+\.jsonl\.zst$/u
+
 /** A run directory's compressed retained siblings are selected by their explicit JSONL type and validated on ingest. */
 async function sniffOtlpFile(path: string): Promise<{ otlp: true } | { otlp: false; reason: string }> {
+  if (DISCOVERY_LIVE_STREAM.test(path)) return { otlp: false, reason: 'a Discovery live stream of Sandbox events, read by the run reader' }
   if (isCompressedJsonlFile(path)) return { otlp: true }
   if (await isOtlpJsonFile(path)) return { otlp: true }
   let seen = 0

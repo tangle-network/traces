@@ -5,15 +5,18 @@
  * the executions a reopen starts after that export, the run's retained live stream
  * (`evidence/live-stream/`) is its only record of what the agents did. Each execution's events
  * are read with the shared `sandbox.events` reader and projected as any native session is.
+ *
+ * Discovery keeps a finished execution's stream as one zstd frame at `<execution>.jsonl.zst`. It
+ * writes the frame before it removes the plain file, so a stream found in both forms is read plain.
  */
-import { createReadStream } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { sandboxEventsSession } from '@tangle-network/harness-sessions'
 import { RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, stampSessionIdentity } from '../attributes.js'
 import type { OtlpSpan } from '../otlp.js'
 import type { RunContextNode } from '../supervisor-run-context.js'
+import { decompressZstd } from '../zstd.js'
 import { projectHarnessSession } from './harness-sessions.js'
 
 const LIVE_STREAM_DIR = join('evidence', 'live-stream')
@@ -36,6 +39,35 @@ interface Execution {
   readonly dropped: number
 }
 
+const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
+
+/** The lines of one execution's stream, plain or kept compressed, or null when neither file exists. */
+async function streamLines(path: string): Promise<AsyncIterable<string> | Iterable<string> | null> {
+  try {
+    const plain = await open(path)
+    return createInterface({ input: plain.createReadStream(), crlfDelay: Infinity })
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+  let packed: Buffer
+  try { packed = await readFile(`${path}.zst`) } catch (error) {
+    if (missing(error)) return null
+    throw error
+  }
+  return bufferLines(decompressZstd(packed).content)
+}
+
+/** Lines as readline splits them, without holding the decompressed stream as one string. */
+function* bufferLines(content: Buffer): Iterable<string> {
+  for (let start = 0; start < content.length;) {
+    const newline = content.indexOf(10, start)
+    const stop = newline === -1 ? content.length : newline
+    const end = stop > start && content[stop - 1] === 13 ? stop - 1 : stop
+    yield content.toString('utf8', start, end)
+    start = stop + 1
+  }
+}
+
 /** One execution's stream: when it started, its backend, and the part events the shared reader folds. */
 async function readExecution(path: string, nodeId: string): Promise<Execution | null> {
   let startedAt: number | null = null
@@ -43,7 +75,8 @@ async function readExecution(path: string, nodeId: string): Promise<Execution | 
   let backend: Json | null = null
   let dropped = 0
   const events: Json[] = []
-  const lines = createInterface({ input: createReadStream(path), crlfDelay: Infinity })
+  const lines = await streamLines(path)
+  if (lines === null) return null
   try {
     for await (const line of lines) {
       // Most rows are transport (model progress, heartbeats, raw backend events): parse only what is read.
@@ -64,7 +97,7 @@ async function readExecution(path: string, nodeId: string): Promise<Execution | 
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (missing(error)) return null
     throw error
   }
   return startedAt === null || !Number.isFinite(startedAt) ? null : { nodeId, startedAt, harness, backend, events, dropped }
