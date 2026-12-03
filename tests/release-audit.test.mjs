@@ -26,15 +26,31 @@ it('admits release notes against the previous tag, including in a tagless depth-
   const facts = `Facts ${canonical.correct}/${count} at $0`
   const notes = 'docs/release-1.0.1.md'
   const exemption = 'Paired raw-files/traces run not required.'
-  const waived = `${exemption} Touched paths since v1.0.0: ${JSON.stringify([notes, 'package.json', 'src/analyst-model-call.ts'])}`
+  const waived = `${exemption} Touched paths since v1.0.0: ${JSON.stringify([notes, 'package.json', 'pnpm-lock.yaml', 'src/analyst-model-call.ts'])}`
+  const reader = '@tangle-network/harness-sessions'
+  const manifest = (range, runtime) => JSON.stringify({ dependencies: { [reader]: range, '@tangle-network/agent-runtime': runtime } })
+  const lockfile = (version, runtime) => `---
+importers: {'.': {packageManagerDependencies: {}}}
+---
+importers:
+  .:
+    dependencies:
+      '${reader}': {specifier: ^1, version: '${version}'}
+      '@tangle-network/agent-runtime': {version: '${runtime}'}
+packages:
+  '${reader}@${version}': {resolution: {integrity: artifact-${version}}}
+`
   try {
     git(dir, 'init', '-q', '-b', 'main', origin)
+    write(origin, 'package.json', manifest('^1', '10'))
+    write(origin, 'pnpm-lock.yaml', lockfile('1.0.17', '10'))
     write(origin, 'src/session-old-reader.ts', 'reader')
     write(origin, 'src/record-lines.ts', 'citations')
     commit(origin)
     git(origin, 'tag', 'v1.0.0')
     write(origin, notes, `${facts}\n${waived}\n`)
-    write(origin, 'package.json', '{}')
+    write(origin, 'package.json', manifest('^1', '13'))
+    write(origin, 'pnpm-lock.yaml', lockfile('1.0.17', '13'))
     write(origin, 'src/analyst-model-call.ts', 'type')
     commit(origin)
     git(dir, 'clone', '-q', '--no-tags', '--depth=1', pathToFileURL(origin).href, clone)
@@ -48,6 +64,15 @@ it('admits release notes against the previous tag, including in a tagless depth-
     write(origin, notes, `${facts}\n${waived}\nTraces 2/${count} at $1`)
     next()
     expect(check).toThrow('contradicts')
+    write(origin, notes, `${facts}\n${waived}`)
+    write(origin, 'pnpm-lock.yaml', lockfile('1.0.18', '13'))
+    next()
+    expect(check).toThrow('Paired scores required for pnpm-lock.yaml')
+    write(origin, 'pnpm-lock.yaml', lockfile('1.0.17', '13'))
+    write(origin, 'package.json', manifest('^1 || ^2', '13'))
+    next()
+    expect(check).toThrow('Paired scores required for package.json')
+    write(origin, 'package.json', manifest('^1', '13'))
     renameSync(join(origin, 'src/session-old-reader.ts'), join(origin, 'moved.ts'))
     rmSync(join(origin, 'src/record-lines.ts'))
     for (const path of ['src/adapters/new.ts', 'src/commands.ts', 'src/cli.ts', 'docs/facts.md', 'skills/inspect-agent-traces/new.md']) write(origin, path, 'changed')

@@ -5,17 +5,46 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseAllDocuments } from 'yaml'
 
-const pathspecs = JSON.parse(readFileSync(new URL('../bench/audit/release-paths.json', import.meta.url), 'utf8'))
+const { paths, sessionReader } = JSON.parse(readFileSync(new URL('../bench/audit/release-paths.json', import.meta.url), 'utf8'))
 const git = (repo, args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' })
 
-export function checkAuditNotes(repo, version, canonical) {
+// pnpm stores its own package manager in a separate YAML document. Read the direct
+// dependency of this package, including the integrity of its resolved tarball.
+function readerAt(repo, ref, path) {
+  if (!git(repo, ['ls-tree', '--name-only', ref, '--', path])) return null
+  const source = git(repo, ['show', `${ref}:${path}`])
+  const name = sessionReader.package
+  if (path === sessionReader.manifest) return JSON.parse(source).dependencies?.[name] ?? null
+  const docs = parseAllDocuments(source).map(doc => {
+    if (doc.errors.length) throw doc.errors[0]
+    return doc.toJS()
+  })
+  const lock = docs.find(doc => doc?.importers?.['.']?.dependencies?.[name])
+  if (!lock) return null
+  const version = lock.importers['.'].dependencies[name].version
+  const resolution = lock.packages?.[`${name}@${version.split('(')[0]}`]?.resolution
+  if (!resolution) throw new Error(`Cannot establish the resolved ${name} artifact at ${ref}.`)
+  return JSON.stringify([version, resolution])
+}
+
+export function releaseAuditScope(repo, version) {
   // Beelink can fetch a single candidate SHA. A shallow or tagless clone cannot establish the last release.
   const shallow = git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
   git(repo, ['fetch', '--tags', ...(shallow ? ['--unshallow'] : []), 'origin', git(repo, ['rev-parse', 'HEAD']).trim()])
   const base = git(repo, ['describe', '--first-parent', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', `v${version}`, 'HEAD']).trim()
   const changes = (specs) => git(repo, ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD', '--', ...specs]).split('\0').filter(Boolean)
-  const affected = changes(pathspecs)
+  const touched = changes([])
+  const affected = changes(paths)
+  for (const path of [sessionReader.manifest, sessionReader.lockfile]) {
+    if (touched.includes(path) && readerAt(repo, base, path) !== readerAt(repo, 'HEAD', path)) affected.push(path)
+  }
+  return { base, touched, affected }
+}
+
+export function checkAuditNotes(repo, version, canonical) {
+  const { base, touched, affected } = releaseAuditScope(repo, version)
   const notes = git(repo, ['show', `HEAD:docs/release-${version}.md`]).split(/\r?\n/u)
   const facts = `Facts ${canonical.correct}/${canonical.attempts} at $0`
   if (!notes.includes(facts)) throw new Error(`Release notes must include the measured line: ${facts}`)
@@ -24,7 +53,7 @@ export function checkAuditNotes(repo, version, canonical) {
   const scoreRows = notes.filter(line => /^(?:Raw-files|Traces) \d+\//u.test(line))
   const exemption = 'Paired raw-files/traces run not required.'
   if (affected.length === 0) {
-    const expected = `${exemption} Touched paths since ${base}: ${JSON.stringify(changes([]))}`
+    const expected = `${exemption} Touched paths since ${base}: ${JSON.stringify(touched)}`
     if (scoreRows.length) throw new Error('A paired score contradicts the not-required line for this release.')
     if (!notes.includes(expected)) throw new Error(`Release notes must include the exemption line:\n${expected}`)
     return `${facts}\n${expected}`

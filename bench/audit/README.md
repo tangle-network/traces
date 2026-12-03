@@ -243,7 +243,8 @@ runs the facts arm on one.
 - Before a release tag, `pnpm check:release` compares the candidate with the previous release
   tag on its first-parent history. A change to the facts command or its help, the
   inspect-agent-traces skill, or the session readers requires a paired run. The check reads
-  the [affected Git pathspecs](release-paths.json). Keep them current when moving or adding
+  the [affected Git paths and session reader dependency](release-paths.json), including changes
+  to the declared reader range or its frozen artifact. Keep the policy current when moving or adding
   a command or reader implementation.
 - When a pair is required, run and score both arms once with the same agent, model, prompts
   and budget. The traces arm must answer at least as many canonical questions correctly as
