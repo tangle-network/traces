@@ -30,7 +30,7 @@
  *   reasoning and tool output text is replaced, and a tool input keeps only paths, patterns and a shell
  *   command's first 160 characters.
  */
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -372,6 +372,37 @@ describe('a Discovery run whose sessions are not exported yet', () => {
         expect(zst.code, zst.stderr).toBe(0)
         // A facts report says when it was made; everything else is the same.
         const { generatedAt: _zst, ...read } = JSON.parse(zst.stdout.replaceAll(roots, LIVE))
+        const { generatedAt: _plain, ...expected } = JSON.parse(plain.stdout)
+        expect(read, command).toEqual(expected)
+      }
+    } finally { await rm(roots, { recursive: true, force: true }) }
+  }, 180_000)
+
+  it('reads a stream Discovery packs while the report reads the run: the plain name is listed, then gone, and its frame is read', async () => {
+    // real-work-benchmark-20261203e on 2026-12-03: two streams were packed at 19:42Z and 19:57Z during 25-minute reads,
+    // and `traces behavior` exited 2 with ENOENT on the plain file it had listed. A dangling link under the plain name is
+    // that moment held still: the directory lists it and opening it fails with ENOENT, with the frame beside it.
+    const roots = await mkdtemp(join(tmpdir(), 'traces-live-mid-read-'))
+    try {
+      await cp(join(LIVE, KISSING), join(roots, KISSING), { recursive: true })
+      const base = join(roots, KISSING, 'evidence', 'live-stream')
+      let moved = 0
+      for (const folder of (await readdir(base)).filter((name) => name !== 'state.json')) {
+        for (const file of await readdir(join(base, folder))) {
+          const path = join(base, folder, file)
+          await writeFile(`${path}.zst`, zstdCompressSync(await readFile(path)))
+          await rm(path)
+          await symlink(join(base, folder, 'removed-by-the-packer'), path)
+          moved += 1
+        }
+      }
+      expect(moved).toBeGreaterThan(4)
+      const at = { ...live(), XDG_STATE_HOME: join(roots, '.state'), TRACES_RUN_ROOTS: roots }
+      for (const command of ['behavior', 'facts']) {
+        const plain = await runCli([command, KISSING, '--format', 'json'], { env: live() })
+        const mid = await runCli([command, KISSING, '--format', 'json'], { env: at })
+        expect(mid.code, mid.stderr).toBe(0)
+        const { generatedAt: _mid, ...read } = JSON.parse(mid.stdout.replaceAll(roots, LIVE))
         const { generatedAt: _plain, ...expected } = JSON.parse(plain.stdout)
         expect(read, command).toEqual(expected)
       }
