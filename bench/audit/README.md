@@ -240,11 +240,20 @@ runs the facts arm on one.
 - `pnpm test` runs the facts arm (`tests/bench-audit-facts.test.ts`) and fails when any question
   `facts-score.json` lists as correct is not, or the canonical or held-out count falls below it.
   The score may only rise; raise `facts-score.json` in the change that raises it.
-- Before a release tag, run the raw-files and traces arms once with the same agent, model,
-  prompts and budget, and score both. The tag waits until the traces arm answers at least as
-  many questions correctly as the raw-files arm, at lower total cost. A question the traces arm
-  loses is fixed in `traces facts` (or in its help), never in the arm.
-- The release notes print: facts X/19 at $0, raw-files Y/19 at $Z, traces W/19 at $V.
+- Before a release tag, `pnpm check:release` compares the candidate with the previous release
+  tag on its first-parent history. A change to the facts command or its help, the
+  inspect-agent-traces skill, or the session readers requires a paired run. The check reads
+  the [affected Git pathspecs](release-paths.json). Keep them current when moving or adding
+  a command or reader implementation.
+- When a pair is required, run and score both arms once with the same agent, model, prompts
+  and budget. The traces arm must answer at least as many canonical questions correctly as
+  raw-files at a strictly lower total cost. Fix lost questions in facts or its help.
+- Put the measured canonical facts score on its own line in the release notes as
+  `Facts X/N at $0`. For a pair, add `Raw-files Y/N at $Z` and `Traces W/N at $V`
+  on separate lines with the total costs from the scores. For other changes, the check
+  prints the required “Paired raw-files/traces run not required.” line with the previous
+  tag and every touched path, including the release notes themselves. Copy that line
+  into the notes and rerun the gate. The check runs the facts arm at $0.
 
 ## What `pnpm test` covers
 
