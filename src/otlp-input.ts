@@ -234,8 +234,13 @@ async function otlpDirectoriesUnder(dir: string): Promise<string[]> {
   return dirs
 }
 
-/** A Discovery run's finished live stream, kept compressed (`evidence/live-stream/<agent>/<execution>.jsonl.zst`): Sandbox events, never spans. */
-const DISCOVERY_LIVE_STREAM = /(?:^|[\\/])evidence[\\/]live-stream[\\/][^\\/]+[\\/][^\\/]+\.jsonl\.zst$/u
+/**
+ * A Discovery run's live stream (`evidence/live-stream/<agent>/<execution>.jsonl`, or `.jsonl.zst` once finished):
+ * Sandbox events, never spans, so it is told by its path and never opened here. Discovery packs a finished stream while
+ * a run is read, so a plain file this scan listed can be gone when it is opened (real-work-benchmark-20261203e,
+ * 2026-12-03: `traces behavior` exited 2 on ENOENT twice); the run reader reads either form.
+ */
+const DISCOVERY_LIVE_STREAM = /(?:^|[\\/])evidence[\\/]live-stream[\\/][^\\/]+[\\/][^\\/]+\.jsonl(?:\.zst)?$/u
 
 /** A run directory's compressed retained siblings are selected by their explicit JSONL type and validated on ingest. */
 async function sniffOtlpFile(path: string): Promise<{ otlp: true } | { otlp: false; reason: string }> {
