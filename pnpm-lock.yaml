@@ -182,7 +182,7 @@ importers:
         specifier: ^5.10.28
         version: 5.10.41
       '@tangle-network/agent-runtime':
-        specifier: ^10.0.12 || ^13.0.2
+        specifier: ^10.0.12 || ^13.0.2 || ^15.0.0
         version: 13.0.2(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)(@tangle-network/sandbox@1.0.820)
       '@tangle-network/agent-trace-contract':
         specifier: ^2.2.2
