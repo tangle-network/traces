@@ -21,6 +21,7 @@ PRs and branch pushes run no CI. The corpus checks real trace fixtures; `check:p
 2. The gate's `pnpm check:release` packs the candidate and runs the Agent Runtime admission script at the commit [the publish workflow](../.github/workflows/publish.yml) pins, against the latest npm release; it reads public types as well as exports and package metadata. A refused candidate fails the gate: change the version or the change until it passes.
 3. Tag the merge commit `vX.Y.Z` only once that gate passed, and push the tag.
 4. The Publish workflow checks the tag is on `main` and matches `package.json`, builds, admits the packed artifact again, publishes to npm with provenance, and creates the GitHub release from `docs/release-<version>.md`.
+5. Once npm serves the version, open a pull request in `tangle-network/tangle-tools` that sets `version` in `deploy/traces-cli.json` to it. The `traces` command on our hosts is installed only from that pin, by the host deploy, within one pass of its merge; until the pin moves, hosts keep the previous version.
 
 `pnpm check:package` proves the tarball ships the `traces` binary and the skill. To retry a failed publish, run the Publish workflow with the existing tag. A tag that admission refused at publish published nothing: delete it (`git push origin :refs/tags/vX.Y.Z`), so the newest tag is again a version npm serves, and release the fix as the next version.
 
