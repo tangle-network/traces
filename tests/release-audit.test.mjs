@@ -45,6 +45,9 @@ it('admits release notes against the previous tag, including in a tagless depth-
     write(origin, notes, `${facts}\n${exemption}\n`)
     next()
     expect(check).toThrow(waived)
+    write(origin, notes, `${facts}\n${waived}\nTraces 2/${count} at $1`)
+    next()
+    expect(check).toThrow('contradicts')
     renameSync(join(origin, 'src/session-old-reader.ts'), join(origin, 'moved.ts'))
     rmSync(join(origin, 'src/record-lines.ts'))
     for (const path of ['src/adapters/new.ts', 'src/commands.ts', 'src/cli.ts', 'docs/facts.md', 'skills/inspect-agent-traces/new.md']) write(origin, path, 'changed')
@@ -60,7 +63,7 @@ it('admits release notes against the previous tag, including in a tagless depth-
       expect(check).toThrow('strictly lower total cost')
     }
     const passing = pair(2, 1)
-    write(origin, notes, passing)
+    write(origin, notes, `Traces supports the new release.\n\n${passing}`)
     next()
     expect(check()).toBe(passing)
   } finally {

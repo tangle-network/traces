@@ -20,16 +20,19 @@ export function checkAuditNotes(repo, version, canonical) {
   const facts = `Facts ${canonical.correct}/${canonical.attempts} at $0`
   if (!notes.includes(facts)) throw new Error(`Release notes must include the measured line: ${facts}`)
 
+  // Ordinary release prose can also begin with “Traces”. Only score rows start with an arm and a fraction.
+  const scoreRows = notes.filter(line => /^(?:Raw-files|Traces) \d+\//u.test(line))
   const exemption = 'Paired raw-files/traces run not required.'
   if (affected.length === 0) {
     const expected = `${exemption} Touched paths since ${base}: ${JSON.stringify(changes([]))}`
+    if (scoreRows.length) throw new Error('A paired score contradicts the not-required line for this release.')
     if (!notes.includes(expected)) throw new Error(`Release notes must include the exemption line:\n${expected}`)
     return `${facts}\n${expected}`
   }
 
   if (notes.some(line => line.startsWith(exemption))) throw new Error(`Paired scores required for ${affected.join(', ')}`)
   function armScore(arm) {
-    const rows = notes.filter(line => line.startsWith(`${arm} `))
+    const rows = scoreRows.filter(line => line.startsWith(`${arm} `))
     const match = rows.length === 1 && /^(?:Raw-files|Traces) (\d+)\/(\d+) at \$(\d+(?:\.\d+)?)$/u.exec(rows[0])
     if (!match || Number(match[2]) !== canonical.attempts || Number(match[1]) > canonical.attempts || !Number.isFinite(Number(match[3]))) {
       throw new Error(`Paired scores required for ${affected.join(', ')}. Include one line "${arm} X/${canonical.attempts} at $Y" from the scored run.`)
@@ -38,7 +41,9 @@ export function checkAuditNotes(repo, version, canonical) {
   }
   const raw = armScore('Raw-files')
   const traces = armScore('Traces')
-  if (traces.correct < raw.correct || traces.cost >= raw.cost) throw new Error('U11 requires at least as many correct answers from traces at a strictly lower total cost.')
+  if (traces.correct < raw.correct || traces.cost >= raw.cost) {
+    throw new Error('U11 requires at least as many correct answers from traces at a strictly lower total cost.')
+  }
   return [facts, raw.line, traces.line].join('\n')
 }
 
