@@ -1,0 +1,199 @@
+blob
+mark :1
+data <<END
+reader
+END
+blob
+mark :2
+data <<END
+citations
+END
+blob
+mark :3
+data <<END
+changed
+END
+blob
+mark :4
+data <<END
+{"dependencies":{"@tangle-network/harness-sessions":"^1","@tangle-network/agent-runtime":"10"}}
+END
+blob
+mark :5
+data <<END
+{"dependencies":{"@tangle-network/harness-sessions":"^1","@tangle-network/agent-runtime":"13"}}
+END
+blob
+mark :6
+data <<END
+{"dependencies":{"@tangle-network/harness-sessions":"^1 || ^2","@tangle-network/agent-runtime":"13"}}
+END
+blob
+mark :7
+data <<END
+---
+importers: {'.': {packageManagerDependencies: {}}}
+---
+importers:
+  .:
+    dependencies:
+      '@tangle-network/harness-sessions': {specifier: ^1, version: '1.0.17'}
+      '@tangle-network/agent-runtime': {version: '10'}
+packages:
+  '@tangle-network/harness-sessions@1.0.17': {resolution: {integrity: artifact-1.0.17}}
+END
+blob
+mark :8
+data <<END
+---
+importers: {'.': {packageManagerDependencies: {}}}
+---
+importers:
+  .:
+    dependencies:
+      '@tangle-network/harness-sessions': {specifier: ^1, version: '1.0.17'}
+      '@tangle-network/agent-runtime': {version: '13'}
+packages:
+  '@tangle-network/harness-sessions@1.0.17': {resolution: {integrity: artifact-1.0.17}}
+END
+blob
+mark :9
+data <<END
+---
+importers: {'.': {packageManagerDependencies: {}}}
+---
+importers:
+  .:
+    dependencies:
+      '@tangle-network/harness-sessions': {specifier: ^1, version: '1.0.18'}
+      '@tangle-network/agent-runtime': {version: '13'}
+packages:
+  '@tangle-network/harness-sessions@1.0.18': {resolution: {integrity: artifact-1.0.18}}
+END
+blob
+mark :10
+data <<END
+@FACTS@
+Paired raw-files/traces run not required. Touched paths since v1.0.0: ["docs/release-1.0.1.md","package.json","pnpm-lock.yaml","src/analyst-model-call.ts"]
+END
+blob
+mark :11
+data <<END
+@FACTS@
+Paired raw-files/traces run not required.
+END
+blob
+mark :12
+data <<END
+@FACTS@
+Paired raw-files/traces run not required. Touched paths since v1.0.0: ["docs/release-1.0.1.md","package.json","pnpm-lock.yaml","src/analyst-model-call.ts"]
+Traces 2/@N@ at $1
+END
+blob
+mark :13
+data <<END
+@FACTS@
+Raw-files 2/@N@ at $2
+Traces 1/@N@ at $1
+END
+blob
+mark :14
+data <<END
+@FACTS@
+Raw-files 2/@N@ at $2
+Traces 2/@N@ at $2
+END
+blob
+mark :15
+data <<END
+Traces supports the new release.
+
+@FACTS@
+Raw-files 2/@N@ at $2
+Traces 2/@N@ at $1
+END
+commit refs/heads/base
+mark :100
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+M 100644 :1 src/session-old-reader.ts
+M 100644 :2 src/record-lines.ts
+M 100644 :4 package.json
+M 100644 :7 pnpm-lock.yaml
+
+reset refs/tags/v1.0.0
+from :100
+
+commit refs/heads/exempt
+mark :101
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :100
+M 100644 :5 package.json
+M 100644 :8 pnpm-lock.yaml
+M 100644 :3 src/analyst-model-call.ts
+M 100644 :10 docs/release-1.0.1.md
+
+commit refs/heads/missing-paths
+mark :102
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :101
+M 100644 :11 docs/release-1.0.1.md
+
+commit refs/heads/contradictory
+mark :103
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :101
+M 100644 :12 docs/release-1.0.1.md
+
+commit refs/heads/reader-lock
+mark :104
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :101
+M 100644 :9 pnpm-lock.yaml
+
+commit refs/heads/reader-range
+mark :105
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :101
+M 100644 :6 package.json
+
+commit refs/heads/affected
+mark :106
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :101
+R src/session-old-reader.ts moved.ts
+D src/record-lines.ts
+M 100644 :3 src/adapters/new.ts
+M 100644 :3 src/cli.ts
+M 100644 :3 src/commands.ts
+M 100644 :3 docs/facts.md
+M 100644 :3 skills/inspect-agent-traces/new.md
+
+commit refs/heads/fewer-answers
+mark :113
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :106
+M 100644 :13 docs/release-1.0.1.md
+
+commit refs/heads/equal-cost
+mark :114
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :106
+M 100644 :14 docs/release-1.0.1.md
+
+commit refs/heads/passing
+mark :115
+committer Audit fixture <fixture@example.invalid> 1 +0000
+data 0
+from :106
+M 100644 :15 docs/release-1.0.1.md
+
+done
