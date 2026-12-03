@@ -261,7 +261,11 @@ export function createAnalystModelOwner(opts: {
   baseUrl: string
   model: string
   provider: string
-}) {
+}): {
+  call: ModelCall
+  callRef: ReturnType<typeof canonicalCandidateDigest>
+  profile: AgentProfile & { model: NonNullable<AgentProfile['model']> }
+} {
   const profile = {
     name: 'traces-analyst',
     harness: 'cli-base',

@@ -176,14 +176,14 @@ importers:
   .:
     dependencies:
       '@tangle-network/agent-eval':
-        specifier: ^2.0.29
-        version: 2.0.29
+        specifier: ^2.0.29 || ^3.0.0
+        version: 3.0.2
       '@tangle-network/agent-interface':
         specifier: ^5.10.28
-        version: 5.10.28
+        version: 5.10.41
       '@tangle-network/agent-runtime':
-        specifier: ^10.0.12
-        version: 10.0.12(@tangle-network/agent-eval@2.0.29)(@tangle-network/agent-interface@5.10.28)(@tangle-network/sandbox@1.0.487)
+        specifier: ^10.0.12 || ^13.0.2
+        version: 13.0.2(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)(@tangle-network/sandbox@1.0.820)
       '@tangle-network/agent-trace-contract':
         specifier: ^2.2.2
         version: 2.2.2
@@ -658,8 +658,8 @@ packages:
       '@modelcontextprotocol/sdk':
         optional: true
 
-  '@tangle-network/agent-eval@2.0.29':
-    resolution: {integrity: sha512-o5ylz+GEHOkNRXXmOXeOs/wuEcefDOUyhNXM3su39th2iFakdyInR8R3hO1hcZo3GoqH7RpnV8bJJeb/Q8MuiA==}
+  '@tangle-network/agent-eval@3.0.2':
+    resolution: {integrity: sha512-l5i1e+Fb1UOmcIlZPVs1A7KCyNEDcWaYmDPMa4A8pip7hXBcfSmzTqSMGs7eBLgQy6x6d+13ew8gk7i/IZZDSA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -668,15 +668,15 @@ packages:
       playwright:
         optional: true
 
-  '@tangle-network/agent-interface@5.10.28':
-    resolution: {integrity: sha512-uAMJSi1JnK5DylDZ6GQS1qILNct7p3bEYe7v/t67/VQtwyGQoeH/SGLkilpt5MUefKoA18t2yNSjf5/sPVM1LA==}
+  '@tangle-network/agent-interface@5.10.41':
+    resolution: {integrity: sha512-8T1zPehAnT29C2pT5dnb6K/FOCfOiZa0YbBzgK1/CWBpQLP79Qphci5eFfSjPSNVv/WmnRDc1yqcUpQSMJqvAA==}
 
-  '@tangle-network/agent-knowledge@23.0.7':
-    resolution: {integrity: sha512-LUyQ+EVNAW3wO44H/ud804tURwmj8evfcSdufCVSfV5rE5OfAsAE96DkEo1Fh4jSZJFiHNdM359DZjq+QZBNYg==}
+  '@tangle-network/agent-knowledge@23.0.9':
+    resolution: {integrity: sha512-xfh01aXF1UvpVmNWv0V7hhvHtxDOs63iNjcZJSfu6J7q6H8WAdsxnSBTVVjJQ0kYQXNQ8iHrQcUHLvSlnuka3g==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
-      '@tangle-network/agent-eval': ^1.0.0 || ^2.0.0
+      '@tangle-network/agent-eval': ^1.0.0 || ^2.0.0 || ^3.0.0
       '@tangle-network/agent-interface': ^5.2.0
 
   '@tangle-network/agent-profile-materialize@1.1.144':
@@ -684,14 +684,14 @@ packages:
     peerDependencies:
       '@tangle-network/agent-interface': ^5.10.28
 
-  '@tangle-network/agent-runtime@10.0.12':
-    resolution: {integrity: sha512-4zKVUukj1xuq46ax4cZ3VBiJgz5hGMzfgMu1q3zBtx7CcTLep+FdU0CXTm+zv1iAIWsHn8fC3rF16n7Y90x0HA==}
+  '@tangle-network/agent-runtime@13.0.2':
+    resolution: {integrity: sha512-eJvZEW/VIuG1AwBT65NKq6NUrq0Kv9Bv0Y0OnFLsgG51AbCXzLa2u+oYvt7ZdnR/5KGyO9J8HHWAzyx0Sqw7Ig==}
     engines: {node: '>=22.19.0'}
     hasBin: true
     peerDependencies:
-      '@tangle-network/agent-eval': ^1.0.32 || ^2.0.0
-      '@tangle-network/agent-interface': ^5.10.28
-      '@tangle-network/sandbox': ^1.0.265
+      '@tangle-network/agent-eval': ^2.0.29 || ^3.0.1
+      '@tangle-network/agent-interface': ^5.10.39
+      '@tangle-network/sandbox': ^1.0.812
 
   '@tangle-network/agent-trace-contract@2.2.2':
     resolution: {integrity: sha512-46CGFTHw1E+Fvykjdf3tS0ysQugv+DdM9TptHjALVeFzO+Z4Baiw6XWJLYiP3fx/UEk3QCIiITD1qoPi8XfgkA==}
@@ -701,8 +701,8 @@ packages:
     engines: {node: '>=22.13.0'}
     hasBin: true
 
-  '@tangle-network/sandbox@1.0.487':
-    resolution: {integrity: sha512-iiw6wc20Ts1hF24FZFWItCRyf9iEu9DzSq1cS4A3qLD1QG517MglgA4sOe/xFt91DtgI5L6jFnoiOQOIcuKeLQ==}
+  '@tangle-network/sandbox@1.0.820':
+    resolution: {integrity: sha512-OZTBP6ZNySMPmzQCMstOXI/TYAQZpcb6YQfLYaPdsJ59IF1kHAAKaRhDHKf0f01SyoY3bV8pPKy5h3weAYkkoQ==}
     peerDependencies:
       '@mastra/core': ^1.36.0
       '@modelcontextprotocol/sdk': ^1.30.0
@@ -1210,6 +1210,10 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
+  undici@8.12.3:
+    resolution: {integrity: sha512-+fdndUTwBP86cVjihTp21hZHo7d6oj1c/47XPA3lL8mM0XHs+C4EkcjmgRsFnFk2f/UONGDy9ItBItmXsLOQHw==}
+    engines: {node: '>=22.19.0'}
+
   vite@8.3.5:
     resolution: {integrity: sha512-z1YpjieJ9g0ebTmQpLBv/oq9E3F9EIlOe+7LahW8SrE3LTiG3udBRUXQOlYXP9b+IC2q2phHeVxj9xGlw34OEQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1545,16 +1549,16 @@ snapshots:
 
   '@tangle-network/agent-core@1.0.3':
     dependencies:
-      '@tangle-network/agent-interface': 5.10.28
+      '@tangle-network/agent-interface': 5.10.41
       '@tangle-network/agent-trace-contract': 2.2.2
       zod: 4.6.7
 
-  '@tangle-network/agent-eval@2.0.29':
+  '@tangle-network/agent-eval@3.0.2':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
       '@hono/node-server': 2.1.8(hono@4.13.18)
       '@tangle-network/agent-core': 1.0.3
-      '@tangle-network/agent-interface': 5.10.28
+      '@tangle-network/agent-interface': 5.10.41
       '@tangle-network/agent-trace-contract': 2.2.2
       '@tangle-network/harness-sessions': 1.0.17
       hono: 4.13.18
@@ -1565,35 +1569,35 @@ snapshots:
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
 
-  '@tangle-network/agent-interface@5.10.28':
+  '@tangle-network/agent-interface@5.10.41':
     dependencies:
       '@noble/hashes': 2.4.0
       spdx-expression-parse: 5.0.0
       zod: 4.6.7
 
-  '@tangle-network/agent-knowledge@23.0.7(@tangle-network/agent-eval@2.0.29)(@tangle-network/agent-interface@5.10.28)':
+  '@tangle-network/agent-knowledge@23.0.9(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)':
     dependencies:
-      '@tangle-network/agent-eval': 2.0.29
-      '@tangle-network/agent-interface': 5.10.28
+      '@tangle-network/agent-eval': 3.0.2
+      '@tangle-network/agent-interface': 5.10.41
       '@types/proper-lockfile': 4.1.4
       proper-lockfile: 4.1.2
       zod: 4.6.7
 
-  '@tangle-network/agent-profile-materialize@1.1.144(@tangle-network/agent-interface@5.10.28)':
+  '@tangle-network/agent-profile-materialize@1.1.144(@tangle-network/agent-interface@5.10.41)':
     dependencies:
-      '@tangle-network/agent-interface': 5.10.28
+      '@tangle-network/agent-interface': 5.10.41
 
-  '@tangle-network/agent-runtime@10.0.12(@tangle-network/agent-eval@2.0.29)(@tangle-network/agent-interface@5.10.28)(@tangle-network/sandbox@1.0.487)':
+  '@tangle-network/agent-runtime@13.0.2(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)(@tangle-network/sandbox@1.0.820)':
     dependencies:
       '@earendil-works/pi-codemode': 1.5.0
       '@tangle-network/agent-core': 1.0.3
-      '@tangle-network/agent-eval': 2.0.29
-      '@tangle-network/agent-interface': 5.10.28
-      '@tangle-network/agent-knowledge': 23.0.7(@tangle-network/agent-eval@2.0.29)(@tangle-network/agent-interface@5.10.28)
-      '@tangle-network/agent-profile-materialize': 1.1.144(@tangle-network/agent-interface@5.10.28)
+      '@tangle-network/agent-eval': 3.0.2
+      '@tangle-network/agent-interface': 5.10.41
+      '@tangle-network/agent-knowledge': 23.0.9(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)
+      '@tangle-network/agent-profile-materialize': 1.1.144(@tangle-network/agent-interface@5.10.41)
       '@tangle-network/agent-trace-contract': 2.2.2
       '@tangle-network/harness-sessions': 1.0.17
-      '@tangle-network/sandbox': 1.0.487
+      '@tangle-network/sandbox': 1.0.820
       tar-stream: 3.2.2
       yaml: 2.9.1
       zod: 4.6.7
@@ -1612,13 +1616,15 @@ snapshots:
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
 
-  '@tangle-network/sandbox@1.0.487':
+  '@tangle-network/sandbox@1.0.820':
     dependencies:
       '@tangle-network/agent-core': 1.0.3
-      '@tangle-network/agent-interface': 5.10.28
+      '@tangle-network/agent-interface': 5.10.41
       '@tangle-network/agent-trace-contract': 2.2.2
       tar-stream: 3.2.2
       zod: 4.6.7
+    optionalDependencies:
+      undici: 8.12.3
     transitivePeerDependencies:
       - bare-abort-controller
       - bare-buffer
@@ -2122,6 +2128,9 @@ snapshots:
   ufo@1.6.4: {}
 
   undici-types@8.9.0: {}
+
+  undici@8.12.3:
+    optional: true
 
   vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1):
     dependencies:
