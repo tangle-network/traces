@@ -18,13 +18,14 @@
  * the clock, the machine or a socket, so only their help is compared.
  *
  * Each output is its exit code, stdout and stderr, with the build's own version and
- * commit stamp and the work directory replaced by placeholders, so two builds of one
+ * commit stamp, the machine's hostname and the work directory replaced by placeholders, so two builds of one
  * source on two machines give one digest. A command that does not finish makes the
  * digest unavailable, which keeps the paired run required.
  */
 
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { join, relative } from 'node:path'
 import { FACTS_SEARCHES, run, runArm, storeHome } from './arms.js'
 import type { BenchManifest } from './fixtures.js'
@@ -77,7 +78,9 @@ export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
   // A dirty or unstamped build is not the commit being compared.
   if (stamp.code !== 0 || !version || !/^[0-9a-f]{12}$/u.test(commit ?? '')) throw new Error(`traces --version names no clean commit build: ${JSON.stringify(stamp.stdout)}`)
   // `generatedAt` is the clock at the run, so two runs of one build differ there and nowhere else (probe 12-04).
+  // `facts --format jsonl` rows name the machine (`host`), so two hosts differed there and nowhere else (probe 12-04).
   const normalize = (text: string): string => text.replaceAll(options.work, '<work>').replaceAll(commit!, '<commit>').replaceAll(version, '<version>')
+    .replaceAll(hostname(), '<host>')
     .replace(/("generatedAt"\s*:\s*)"[^"]*"/gu, '$1"<now>"')
   // `list` orders sessions by file time, and the fixture writer leaves near-equal times in write order; fixed
   // distinct times, one minute apart in manifest order, make that order the same on every run and machine.
