@@ -24,7 +24,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { FACTS_SEARCHES, run, runArm, storeHome } from './arms.js'
 import type { BenchManifest } from './fixtures.js'
@@ -39,6 +39,8 @@ export interface OutputsOptions {
   readonly manifest: BenchManifest
   /** Scratch space; it is replaced by `<work>` in every output. */
   readonly work: string
+  /** When set, each normalized output is also written here, to read a difference. */
+  readonly raw?: string
 }
 
 export interface ArmOutputs {
@@ -68,6 +70,7 @@ const TIMEOUT_MS = 300_000
 
 export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
   await mkdir(join(options.work, 'tmp'), { recursive: true })
+  if (options.raw) await mkdir(options.raw, { recursive: true })
   const env = { PATH: process.env.PATH, TMPDIR: join(options.work, 'tmp'), NO_COLOR: '1', TZ: 'UTC', LANG: 'C', ...await storeHome(options.root, join(options.work, 'store')) }
   const stamp = await run(process.execPath, [options.cli, '--version'], { env, timeoutMs: 60_000 })
   const [, version, commit] = /^traces (\S+) \((\S+)\)\n$/u.exec(stamp.stdout) ?? []
@@ -79,7 +82,10 @@ export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
     const started = Date.now()
     const result = await run(process.execPath, [options.cli, ...argv], { env, cwd: options.root, timeoutMs: TIMEOUT_MS })
     if (Date.now() - started >= TIMEOUT_MS || result.code > 128) throw new Error(`traces ${argv.join(' ')} did not finish (exit ${result.code})`)
-    outputs[`traces ${normalize(argv.join(' '))}`] = sha256(JSON.stringify({ code: result.code, stdout: normalize(result.stdout), stderr: normalize(result.stderr) }))
+    const name = `traces ${normalize(argv.join(' '))}`
+    const record = JSON.stringify({ code: result.code, stdout: normalize(result.stdout), stderr: normalize(result.stderr) })
+    outputs[name] = sha256(record)
+    if (options.raw) await writeFile(join(options.raw, `${Object.keys(outputs).length}.json`), `${JSON.stringify({ name, record: JSON.parse(record) }, null, 1)}\n`)
   }
 
   await traces(['--help'])

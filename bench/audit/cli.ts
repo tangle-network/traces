@@ -9,7 +9,7 @@
  *     [--questions id,id] [--variants canonical|all] [--concurrency N] [--fixtures <dir>] [--traces <cli.js>] [--skills <dir>] [--work <dir>]
  *   tsx bench/audit/cli.ts large --arm facts|raw-files|traces --out <answers.json> [--model M --budget-usd B]
  *     [--tool-calls N] [--concurrency N] [--traces <cli.js>] [--skills <dir>] [--work <dir>]
- *   tsx bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>]
+ *   tsx bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>] [--raw <dir>]
  *
  * `fixtures` writes the tree an arm is allowed to read: the synthetic sessions,
  * a manifest, and one prompt per question wording. The gold answers are written
@@ -54,7 +54,7 @@ const USAGE = [
   '      [--questions id,id] [--variants canonical|all] [--concurrency N] [--fixtures <dir>] [--traces <cli.js>] [--skills <dir>] [--work <dir>]',
   '  bench/audit/cli.ts large --arm facts|raw-files|traces --out <answers.json> [--model M --budget-usd B]',
   '      [--tool-calls N] [--concurrency N] [--traces <cli.js>] [--skills <dir>] [--work <dir>]',
-  '  bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>]',
+  '  bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>] [--raw <dir>]',
 ].join('\n')
 
 /** This checkout's built CLI, and the skills the package ships. */
@@ -246,6 +246,7 @@ async function main(argv: readonly string[]): Promise<number> {
       root,
       manifest: bench.manifest,
       work: resolve(work),
+      raw: flags.has('raw') ? resolve(flags.get('raw')!) : undefined,
     })
     await writeOut(json, `${JSON.stringify(result, null, 2)}\n`)
     console.log(`${Object.keys(result.outputs).length} traces-arm outputs, digest ${result.digest}`)
