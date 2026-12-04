@@ -24,7 +24,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { FACTS_SEARCHES, run, runArm, storeHome } from './arms.js'
 import type { BenchManifest } from './fixtures.js'
@@ -76,7 +76,15 @@ export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
   const [, version, commit] = /^traces (\S+) \((\S+)\)\n$/u.exec(stamp.stdout) ?? []
   // A dirty or unstamped build is not the commit being compared.
   if (stamp.code !== 0 || !version || !/^[0-9a-f]{12}$/u.test(commit ?? '')) throw new Error(`traces --version names no clean commit build: ${JSON.stringify(stamp.stdout)}`)
+  // `generatedAt` is the clock at the run, so two runs of one build differ there and nowhere else (probe 12-04).
   const normalize = (text: string): string => text.replaceAll(options.work, '<work>').replaceAll(commit!, '<commit>').replaceAll(version, '<version>')
+    .replace(/("generatedAt"\s*:\s*)"[^"]*"/gu, '$1"<now>"')
+  // `list` orders sessions by file time, and the fixture writer leaves near-equal times in write order; fixed
+  // distinct times, one minute apart in manifest order, make that order the same on every run and machine.
+  for (const [index, session] of options.manifest.sessions.entries()) {
+    const at = new Date(Date.UTC(2026, 2, 14, 12, index))
+    await utimes(join(options.root, session.path), at, at)
+  }
   const outputs: Record<string, string> = {}
   const traces = async (argv: readonly string[]): Promise<void> => {
     const started = Date.now()
