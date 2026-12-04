@@ -9,6 +9,7 @@
  *     [--questions id,id] [--variants canonical|all] [--concurrency N] [--fixtures <dir>] [--traces <cli.js>] [--skills <dir>] [--work <dir>]
  *   tsx bench/audit/cli.ts large --arm facts|raw-files|traces --out <answers.json> [--model M --budget-usd B]
  *     [--tool-calls N] [--concurrency N] [--traces <cli.js>] [--skills <dir>] [--work <dir>]
+ *   tsx bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>] [--raw <dir>]
  *
  * `fixtures` writes the tree an arm is allowed to read: the synthetic sessions,
  * a manifest, and one prompt per question wording. The gold answers are written
@@ -27,6 +28,9 @@
  * `large` runs one arm over the large session (`large.ts`): it writes a fresh
  * session of about 50,000 spans under `--work`, answers its four questions,
  * writes the answers file and prints the arm's score.
+ *
+ * `outputs` writes the digest of every output the traces arm can read on the
+ * corpus (`equivalence.ts`), for the U11 output-equivalence exemption.
  */
 
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -35,6 +39,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ARMS, type ArmName, runArm, runLargeArm } from './arms.js'
 import { loadCitationIndex } from './citations.js'
+import { armOutputs } from './equivalence.js'
 import { generateBench, writeFixtures, type GeneratedBench } from './fixtures.js'
 import { generateLarge, LARGE_QUESTIONS, LARGE_TOOL_CALLS, scoreLarge, writeLarge } from './large.js'
 import { promptRows } from './questions.js'
@@ -49,6 +54,7 @@ const USAGE = [
   '      [--questions id,id] [--variants canonical|all] [--concurrency N] [--fixtures <dir>] [--traces <cli.js>] [--skills <dir>] [--work <dir>]',
   '  bench/audit/cli.ts large --arm facts|raw-files|traces --out <answers.json> [--model M --budget-usd B]',
   '      [--tool-calls N] [--concurrency N] [--traces <cli.js>] [--skills <dir>] [--work <dir>]',
+  '  bench/audit/cli.ts outputs --work <dir> --json <file> [--traces <cli.js>] [--skills <dir>] [--raw <dir>]',
 ].join('\n')
 
 /** This checkout's built CLI, and the skills the package ships. */
@@ -225,6 +231,25 @@ async function main(argv: readonly string[]): Promise<number> {
     })
     await writeOut(out, `${JSON.stringify(file, null, 2)}\n`)
     console.log(scoreLarge(file, large.gold))
+    return 0
+  }
+
+  if (command === 'outputs') {
+    const work = flags.get('work')
+    const json = flags.get('json')
+    if (!work || !json) throw new Error('outputs needs --work <dir> and --json <file>')
+    const root = join(resolve(work), 'fixtures')
+    await writeArmInputs(root, bench)
+    const result = await armOutputs({
+      cli: resolve(flags.get('traces') ?? DIST_CLI),
+      skills: resolve(flags.get('skills') ?? SKILLS),
+      root,
+      manifest: bench.manifest,
+      work: resolve(work),
+      raw: flags.has('raw') ? resolve(flags.get('raw')!) : undefined,
+    })
+    await writeOut(json, `${JSON.stringify(result, null, 2)}\n`)
+    console.log(`${Object.keys(result.outputs).length} traces-arm outputs, digest ${result.digest}`)
     return 0
   }
 

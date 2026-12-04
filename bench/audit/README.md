@@ -255,6 +255,14 @@ runs the facts arm on one.
   prints the required “Paired raw-files/traces run not required.” line with the previous
   tag and every touched path, including the release notes themselves. Copy that line
   into the notes and rerun the gate. The check runs the facts arm at $0.
+- A pair is also not required when every output the traces arm can read on the bench corpus is
+  byte-identical to the previous tag's ([`equivalence.ts`](equivalence.ts) lists them: the facts
+  arm on every wording, the skill, every command's help, and the deterministic commands over each
+  fixture session). `node scripts/check-release-audit.mjs --equivalence <version>` builds both
+  trees, runs the corpus (twice at HEAD) and prints the line to copy:
+  “Paired raw-files/traces run not required: every traces-arm output on the bench corpus is
+  identical.” with the affected paths and both digests. `check:release` recomputes it. Any
+  difference, or any output it cannot compute, leaves the paired scores required.
 
 ## What `pnpm test` covers
 
