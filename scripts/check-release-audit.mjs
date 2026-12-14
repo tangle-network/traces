@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseAllDocuments } from 'yaml'
 
@@ -30,16 +30,37 @@ function readerAt(repo, ref, path) {
   return JSON.stringify([version, resolution])
 }
 
-export function releaseAuditScope(repo, version) {
+// The audit fetches the last release tag and checks commits out as worktrees. A gate's checkout
+// can hold a read-only .git, so that work runs in a scratch clone of the checkout at its HEAD,
+// made once per candidate commit and removed when the process exits. The checkout is only read.
+const histories = new Map()
+function historyOf(repo) {
+  const head = git(repo, ['rev-parse', 'HEAD']).trim()
+  const key = `${resolve(repo)}\0${head}`
+  if (histories.has(key)) return histories.get(key)
+  const scratch = mkdtempSync(join(tmpdir(), 'traces-release-history-'))
+  process.once('exit', () => rmSync(scratch, { recursive: true, force: true }))
+  const history = join(scratch, 'repo')
+  git(repo, ['clone', '--quiet', '--no-checkout', '--no-local', resolve(repo), history])
+  // A local origin path is relative to the checkout, not to the scratch clone.
+  const origin = git(repo, ['remote', 'get-url', 'origin']).trim()
+  git(history, ['remote', 'set-url', 'origin', /^[\w+.-]+:\/\//u.test(origin) || /^[^/]+@[^/]+:/u.test(origin) ? origin : resolve(repo, origin)])
+  git(history, ['update-ref', '--no-deref', 'HEAD', head])
   // Beelink can fetch a single candidate SHA. A shallow or tagless clone cannot establish the last release.
-  const shallow = git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
-  git(repo, ['fetch', '--tags', ...(shallow ? ['--unshallow'] : []), 'origin', git(repo, ['rev-parse', 'HEAD']).trim()])
-  const base = git(repo, ['describe', '--first-parent', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', `v${version}`, 'HEAD']).trim()
-  const changes = (specs) => git(repo, ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD', '--', ...specs]).split('\0').filter(Boolean)
+  const shallow = git(history, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
+  git(history, ['fetch', '--quiet', '--tags', ...(shallow ? ['--unshallow'] : []), 'origin', head])
+  histories.set(key, history)
+  return history
+}
+
+export function releaseAuditScope(repo, version) {
+  const history = historyOf(repo)
+  const base = git(history, ['describe', '--first-parent', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', `v${version}`, 'HEAD']).trim()
+  const changes = (specs) => git(history, ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD', '--', ...specs]).split('\0').filter(Boolean)
   const touched = changes([])
   const affected = changes(paths)
   for (const path of [sessionReader.manifest, sessionReader.lockfile]) {
-    if (touched.includes(path) && readerAt(repo, base, path) !== readerAt(repo, 'HEAD', path)) affected.push(path)
+    if (touched.includes(path) && readerAt(history, base, path) !== readerAt(history, 'HEAD', path)) affected.push(path)
   }
   return { base, touched, affected }
 }
@@ -57,15 +78,16 @@ const outputsByCommit = new Map()
  * between runs of one build can never make two builds look equal or different.
  */
 function commitOutputs(repo, ref, runs) {
-  const commit = git(repo, ['rev-parse', `${ref}^{commit}`]).trim()
+  const history = historyOf(repo)
+  const commit = git(history, ['rev-parse', `${ref}^{commit}`]).trim()
   // Release notes are not built, so a notes-only amendment reuses the outputs.
-  const built = git(repo, ['ls-tree', '-r', commit]).split('\n').filter(line => !/\tdocs\/release-[^/]*\.md$/u.test(line)).join('\n')
+  const built = git(history, ['ls-tree', '-r', commit]).split('\n').filter(line => !/\tdocs\/release-[^/]*\.md$/u.test(line)).join('\n')
   const key = `${createHash('sha256').update(built).digest('hex')}:${runs}`
   if (outputsByCommit.has(key)) return outputsByCommit.get(key)
   const work = mkdtempSync(join(tmpdir(), 'traces-arm-outputs-'))
   const tree = join(work, 'tree')
   try {
-    git(repo, ['worktree', 'add', '--quiet', '--detach', tree, commit])
+    git(history, ['worktree', 'add', '--quiet', '--detach', tree, commit])
     const quiet = { cwd: tree, stdio: ['ignore', 'ignore', 'inherit'] }
     execFileSync('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], quiet)
     execFileSync('pnpm', ['build'], quiet)
@@ -82,7 +104,7 @@ function commitOutputs(repo, ref, runs) {
     outputsByCommit.set(key, results[0])
     return results[0]
   } finally {
-    try { git(repo, ['worktree', 'remove', '--force', tree]) } catch { /* the tree may never have been added */ }
+    try { git(history, ['worktree', 'remove', '--force', tree]) } catch { /* the tree may never have been added */ }
     rmSync(work, { recursive: true, force: true })
   }
 }

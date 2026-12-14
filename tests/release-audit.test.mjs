@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +24,14 @@ it('admits release notes against the previous tag, including in a tagless depth-
     git(dir, 'init', '--bare', '-q', '-b', 'exempt', origin)
     execFileSync('git', ['fast-import', '--quiet'], { cwd: origin, input: history, stdio: 'pipe' })
     git(dir, 'clone', '-q', '--no-tags', '--depth=1', pathToFileURL(origin).href, clone)
-    expect(checkReleaseAudit(clone, '1.0.1')).toBe(`${facts}\n${waived}`)
+    // A Beelink gate mounts the checkout's .git read-only: the audit only reads it.
+    chmodSync(join(clone, '.git'), 0o555)
+    try {
+      expect(checkReleaseAudit(clone, '1.0.1')).toBe(`${facts}\n${waived}`)
+    } finally {
+      chmodSync(join(clone, '.git'), 0o755)
+    }
+    expect(git(clone, 'rev-parse', '--is-shallow-repository').toString().trim()).toBe('true')
 
     const check = () => checkAuditNotes(clone, '1.0.1', canonical)
     const select = name => {
