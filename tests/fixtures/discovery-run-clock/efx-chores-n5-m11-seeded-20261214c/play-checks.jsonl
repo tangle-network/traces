@@ -1,0 +1,5 @@
+{"at": "2026-12-14T17:21:24.430Z", "commit": "6e3fe8bcda6dedbf9cfee4378be089ba58be10da", "tag": "efx-chores-n5-m11-seeded-20261214c/rc1", "solved": false, "known": true, "detail": "gave UNKNOWN, expected SETTLED"}
+{"at": "2026-12-14T17:54:25.291Z", "commit": "7ffa01a72259b6d29fe6940d24bacdfc556f7052", "tag": "efx-chores-n5-m11-seeded-20261214c/rc2", "solved": false, "known": true, "detail": "gave UNKNOWN, expected SETTLED"}
+{"at": "2026-12-14T18:22:24.445Z", "commit": "0aba7603a87162cdcc48ff183ba6dfcc36fda0e0", "tag": "efx-chores-n5-m11-seeded-20261214c/rc3", "solved": false, "known": true, "detail": "gave UNKNOWN, expected SETTLED"}
+{"at": "2026-12-14T18:51:24.455Z", "commit": "6330cc0db32b619a8dc4f189d6eb0334b6717ff5", "tag": "efx-chores-n5-m11-seeded-20261214c/rc4", "solved": false, "known": true, "detail": "gave UNKNOWN, expected SETTLED"}
+{"at": "2026-12-14T19:06:55.534Z", "commit": "6330cc0db32b619a8dc4f189d6eb0334b6717ff5", "solved": false, "known": true, "settle": true, "detail": "gave UNKNOWN, expected SETTLED"}

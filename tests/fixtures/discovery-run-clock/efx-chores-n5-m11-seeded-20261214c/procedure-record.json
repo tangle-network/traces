@@ -1,0 +1,47 @@
+{
+ "runId": "efx-chores-n5-m11-seeded-20261214c",
+ "settledAt": "2026-12-14T19:05:24.112Z",
+ "outcome": {
+  "status": "unsolved",
+  "known": true,
+  "code": "root-output",
+  "reason": "check-failed",
+  "end": "root-output",
+  "check": {
+   "passed": false,
+   "source": "play-checks.jsonl"
+  }
+ },
+ "wallMs": 8156624,
+ "tokens": {
+  "known": true,
+  "source": "runtime",
+  "input": 367991,
+  "output": 238175,
+  "cached": 51224109,
+  "total": 51830275,
+  "floor": 51830275,
+  "status": "known",
+  "cause": null,
+  "reason": null
+ },
+ "compute": {
+  "known": true,
+  "value": 0.441046647
+ },
+ "usd": {
+  "basis": "subscription",
+  "known": true,
+  "value": null,
+  "listUsd": 0,
+  "reason": "every model call ran on a subscription seat or a free route, and neither bills per call"
+ },
+ "model": {
+  "provider": "anthropic",
+  "id": "claude-opus-5-5",
+  "harness": "claude-code",
+  "routes": [
+   "seat"
+  ]
+ }
+}

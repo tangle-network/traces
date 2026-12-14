@@ -9,7 +9,7 @@
  * each agent keeps its session spans and last 60 others, with no tool input, output, status message or
  * message text. Each operator's free-text reason is replaced by a neutral line; the spend-cap
  * controller's reason and the checkers' output are verbatim.
- * - claim-queens-cube-20261117a: stopped by its spend cap, two submissions, each failing the claim stage.
+ * - claim-queens-cube-20261117a: stopped by its spend cap, two release candidates, each failing the claim stage.
  * - claim-apn-flat-balance-20261117a: Runtime settled it on its deadline before the operator's request came.
  * - record-kissing-number-d11-605-20261116a: stopped when the root's stream went quiet; its root still acted after.
  * - co-snarks-rescue-witness-20261114a: stopped 52 seconds after its press, before any tool call.
@@ -92,7 +92,7 @@ describe('a Discovery run by its id', () => {
     const lines = text.stdout.split('\n')
     expect(lines[0]).toBe(`run ${KISSING}: pressed 2026-11-16 22:40Z; Runtime stopped 02:11Z at discovery-lab/operator's request; settle record 2026-11-17 02:11Z stopped`)
     expect(lines[1]).toBe("stop: requested 2026-11-17 01:53Z by discovery-lab/operator (operator op-research:boards-vs-world): operator choice: the root's turn stream went silent (fixture text)")
-    expect(text.stdout).toContain('progress at stop: 3 check(s), 2 submission(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction')
+    expect(text.stdout).toContain('progress at stop: 3 check(s), 2 release candidate(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction')
     expect(text.stdout).toContain('Runtime root stream 103m (last event 00:10Z tool_result, seq 21177)')
     expect(text.stdout).toMatch(/quiet before the stop request 01:53Z: .*14\.1m after it \(last act 02:08Z\)/u)
     expect(text.stdout).toContain('settle record: wall 3.5 h · tokens at least 2.09M')
@@ -152,9 +152,9 @@ describe('a Discovery run by its id', () => {
     expect(lines[0]).toMatch(new RegExp(`^run ${APN}: pressed 2026-11-17 00:59Z; Runtime settled 04:20Z no-winner/deadline; settle record 2026-11-17 04:16Z .*; now open since 2026-11-27 08:2\\dZ$`, 'u'))
     expect(lines[1]).toMatch(/^stop: requested 2026-11-17 04:26Z by /u)
     expect(text.stdout).toContain('  the request came 5.8m after Runtime had settled the run (deadline)')
-    expect(text.stdout).toContain('progress at stop: 3 check(s), 2 submission(s); last 2026-11-17 04:21Z settle: reached 1 of 3 (claim, checker, novelty) on 4aa3a81; failed claim: no claim.json.md page was delivered')
+    expect(text.stdout).toContain('progress at stop: 3 check(s), 2 release candidate(s); last 2026-11-17 04:21Z settle: reached 1 of 3 (claim, checker, novelty) on 4aa3a81; failed claim: no claim.json.md page was delivered')
     expect(text.stdout).toContain('reopened 2026-11-27 08:26Z by value-audit: operator choice: continue after the stop (fixture text)')
-    expect(text.stdout).toMatch(/^ {2}since: \d+ check\(s\), [1-9]\d* submission\(s\); last 2026-11-27 /mu)
+    expect(text.stdout).toMatch(/^ {2}since: \d+ check\(s\), [1-9]\d* release candidate\(s\); last 2026-11-27 /mu)
     expect(text.stdout.indexOf('progress at stop')).toBeLessThan(text.stdout.indexOf('reopened 2026-11-27'))
   }, 120_000)
 
@@ -179,7 +179,7 @@ describe('a Discovery run by its id', () => {
     expect(lines[0]).toMatch(/; now settling since 2026-11-27 08:58Z$/u)
     expect(lines[1]).toBe(
       "generation 1, pressed 2026-11-16 22:40Z: stop requested 2026-11-17 01:53Z by discovery-lab/operator (operator op-research:boards-vs-world): operator choice: the root's turn stream went silent (fixture text);" +
-      ' 3 check(s), 2 submission(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction: supply construction.json or construction.json.gz;' +
+      ' 3 check(s), 2 release candidate(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction: supply construction.json or construction.json.gz;' +
       ' Runtime stopped 2026-11-17 02:11Z at discovery-lab/operator\'s request; root stream last event 2026-11-17 00:10Z',
     )
     expect(lines[2]).toBe('generation 2: reopened 2026-11-27 08:56Z by value-audit: operator choice: continue after the stop (fixture text)')
