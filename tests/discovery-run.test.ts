@@ -167,7 +167,7 @@ describe('a Discovery run by its id', () => {
       [1, 'discovery-lab/operator'], [2, 'discovery-lab/spend-cap'],
     ])
     // The first generation's Runtime result was set aside by the reopen; the second's is the run's result.
-    expect(record.generations[0].runtime).toEqual({ kind: 'no-winner', reason: 'cancelled', source: 'discovery-lab/operator', settledAt: '2026-11-17T02:11:54.352Z' })
+    expect(record.generations[0].runtime).toEqual({ kind: 'no-winner', reason: 'cancelled', source: 'discovery-lab/operator', settledAt: '2026-11-17T02:11:54.352Z', turns: null })
     expect(record.generations[0].submissions).toHaveLength(2)
     expect(record.generations[1]).toMatchObject({ startedAt: '2026-11-27T08:56:01.277Z', submissions: [], stoppedAt: { at: '2026-11-27T08:57:29.152Z', what: 'stop request' } })
     expect(record.stop).toMatchObject({ source: 'discovery-lab/spend-cap', from: 'cancellations/run.request.json' })
