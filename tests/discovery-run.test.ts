@@ -90,7 +90,7 @@ describe('a Discovery run by its id', () => {
     const text = await runCli(['behavior', KISSING], { env })
     expect(text.code, text.stderr).toBe(0)
     const lines = text.stdout.split('\n')
-    expect(lines[0]).toBe(`run ${KISSING}: pressed 2026-11-16 22:40Z; Runtime settled 02:11Z no-winner/cancelled; settle record 2026-11-17 02:11Z stopped`)
+    expect(lines[0]).toBe(`run ${KISSING}: pressed 2026-11-16 22:40Z; Runtime stopped 02:11Z at discovery-lab/operator's request; settle record 2026-11-17 02:11Z stopped`)
     expect(lines[1]).toBe("stop: requested 2026-11-17 01:53Z by discovery-lab/operator (operator op-research:boards-vs-world): operator choice: the root's turn stream went silent (fixture text)")
     expect(text.stdout).toContain('progress at stop: 3 check(s), 2 submission(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction')
     expect(text.stdout).toContain('Runtime root stream 103m (last event 00:10Z tool_result, seq 21177)')
@@ -167,7 +167,7 @@ describe('a Discovery run by its id', () => {
       [1, 'discovery-lab/operator'], [2, 'discovery-lab/spend-cap'],
     ])
     // The first generation's Runtime result was set aside by the reopen; the second's is the run's result.
-    expect(record.generations[0].runtime).toEqual({ kind: 'no-winner', reason: 'cancelled', settledAt: '2026-11-17T02:11:54.352Z' })
+    expect(record.generations[0].runtime).toEqual({ kind: 'no-winner', reason: 'cancelled', source: 'discovery-lab/operator', settledAt: '2026-11-17T02:11:54.352Z' })
     expect(record.generations[0].submissions).toHaveLength(2)
     expect(record.generations[1]).toMatchObject({ startedAt: '2026-11-27T08:56:01.277Z', submissions: [], stoppedAt: { at: '2026-11-27T08:57:29.152Z', what: 'stop request' } })
     expect(record.stop).toMatchObject({ source: 'discovery-lab/spend-cap', from: 'cancellations/run.request.json' })
@@ -180,7 +180,7 @@ describe('a Discovery run by its id', () => {
     expect(lines[1]).toBe(
       "generation 1, pressed 2026-11-16 22:40Z: stop requested 2026-11-17 01:53Z by discovery-lab/operator (operator op-research:boards-vs-world): operator choice: the root's turn stream went silent (fixture text);" +
       ' 3 check(s), 2 submission(s); last 2026-11-17 02:18Z settle: reached 1 of 1 (certificate) on ddb1d5e; failed: invalid construction: supply construction.json or construction.json.gz;' +
-      ' Runtime settled 2026-11-17 02:11Z no-winner/cancelled; root stream last event 2026-11-17 00:10Z',
+      ' Runtime stopped 2026-11-17 02:11Z at discovery-lab/operator\'s request; root stream last event 2026-11-17 00:10Z',
     )
     expect(lines[2]).toBe('generation 2: reopened 2026-11-27 08:56Z by value-audit: operator choice: continue after the stop (fixture text)')
     expect(lines[3]).toBe("stop: requested 2026-11-27 08:57Z by discovery-lab/spend-cap (operator discovery-lab): operator choice: the play's registered Sandbox cap: $2.61 billed against $1.80 (Platform ledger, read at 2026-11-27T08:56:32.567Z)")

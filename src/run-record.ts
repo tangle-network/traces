@@ -95,7 +95,7 @@ export interface RunGeneration {
   readonly reopen: RunReopen | null
   readonly stop: RunStopRecord | null
   readonly stoppedAt: RunStopTime | null
-  readonly runtime: { readonly kind: string | null; readonly reason: string | null; readonly settledAt: string | null } | null
+  readonly runtime: { readonly kind: string | null; readonly reason: string | null; readonly source: string | null; readonly settledAt: string | null } | null
   readonly checks: readonly RunCheckRecord[]
   readonly submissions: RunRecord['submissions']
   /** The root stream's last event before the next reopen, which can come before this generation started. */
@@ -114,6 +114,8 @@ export interface RunRecord {
   readonly runtime: {
     readonly kind: string | null
     readonly reason: string | null
+    /** Who asked Runtime to stop, when its result is a cancellation. */
+    readonly source: string | null
     readonly settledAt: string | null
     readonly failure: { readonly at: string | null; readonly message: string | null } | null
   } | null
@@ -511,7 +513,7 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
       reopen: opened,
       stop,
       stoppedAt: moments[0] ?? null,
-      runtime: runtimeResult || runtimeSettledAt ? { kind: str(runtimeResult?.kind), reason: str(runtimeResult?.reason), settledAt: runtimeSettledAt } : null,
+      runtime: runtimeResult || runtimeSettledAt ? { kind: str(runtimeResult?.kind), reason: str(runtimeResult?.reason), source: str(runtimeResult?.source), settledAt: runtimeSettledAt } : null,
       checks: checks.filter((check) => within(check.at)),
       submissions: submissions.filter((submission) => within(submission.at)),
       rootStream: last ? { lastAt: str(last.at), lastSeq: num(last.seq), lastKind: isObject(last.event) ? str(last.event.kind) ?? str(last.event.type) : null } : null,
@@ -537,6 +539,7 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
     runtime: shown.runtime || failure ? {
       kind: shown.runtime?.kind ?? null,
       reason: shown.runtime?.reason ?? null,
+      source: shown.runtime?.source ?? null,
       settledAt: shown.runtime?.settledAt ?? null,
       failure: failure ? { at: str(failure.at), message: failureError ? str(failureError.message) : null } : null,
     } : null,
@@ -658,9 +661,18 @@ function generationLine(generation: RunGeneration): string {
   const stopText = stop
     ? `stop requested ${clock(stop.requestedAt)} by ${stop.source ?? 'an unnamed source'}${stop.operator ? ` (operator ${stop.operator})` : ''}: ${oneLine(stop.reason ?? 'no reason recorded', 200)}`
     : stoppedAt ? `stopped at its ${stoppedAt.what} ${clock(stoppedAt.at)}` : 'no stop recorded'
-  const settled = runtime?.settledAt || runtime?.kind ? `Runtime settled ${runtime.settledAt ? `${clock(runtime.settledAt)} ` : ''}${runtime.kind ?? 'result not retained'}${runtime.reason ? `/${runtime.reason}` : ''}` : 'no Runtime settle'
+  const settled = runtimeStop(runtime, clock) ?? (runtime?.settledAt || runtime?.kind ? `Runtime settled ${runtime.settledAt ? `${clock(runtime.settledAt)} ` : ''}${runtime.kind ?? 'result not retained'}${runtime.reason ? `/${runtime.reason}` : ''}` : 'no Runtime settle')
   const stream = rootStream?.lastAt && epoch(rootStream.lastAt) >= epoch(generation.startedAt) ? `root stream last event ${clock(rootStream.lastAt)}` : 'no root stream event in it'
   return `generation ${generation.generation}, ${started}: ${stopText}; ${progressText(generation.checks, generation.submissions)}; ${settled}; ${stream}`
+}
+
+/**
+ * A Runtime cancellation is a stop another party asked for, Discovery's own on a passing check among them, so it reads as who
+ * stopped the run, never as an outcome: the settle record beside it carries the run's verdict.
+ */
+function runtimeStop(runtime: { readonly kind: string | null; readonly reason: string | null; readonly source: string | null; readonly settledAt: string | null } | null, at: (iso: string) => string): string | null {
+  if (runtime?.kind !== 'no-winner' || runtime.reason !== 'cancelled') return null
+  return `Runtime stopped ${runtime.settledAt ? `${at(runtime.settledAt)} ` : ''}at ${runtime.source ?? 'an unnamed source'}'s request`
 }
 
 function progressText(checks: readonly RunCheckRecord[], submissions: RunRecord['submissions']): string {
@@ -672,9 +684,9 @@ function progressText(checks: readonly RunCheckRecord[], submissions: RunRecord[
 export function renderRunRecordLines(record: RunRecord, quiet: readonly RunQuiet[] = []): string[] {
   const lines: string[] = []
   const { settle, runtime, stop, stoppedAt } = record
-  const runtimeText = runtime?.settledAt || runtime?.kind
+  const runtimeText = runtimeStop(runtime, hhmm) ?? (runtime?.settledAt || runtime?.kind
     ? `Runtime settled ${runtime.settledAt ? `${hhmm(runtime.settledAt)} ` : ''}${runtime.kind ? `${runtime.kind}${runtime.reason ? `/${runtime.reason}` : ''}` : '(result not retained)'}`
-    : 'no Runtime settle'
+    : 'no Runtime settle')
   // A settled run that was never reopened is where its settle record says; any other state is news.
   const state = record.state && (record.state.value !== 'settled' || record.reopens.length > 0)
     ? `; now ${record.state.value ?? 'in a state not recorded'} since ${clock(record.state.at)}`
