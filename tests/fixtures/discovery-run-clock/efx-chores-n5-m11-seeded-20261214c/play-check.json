@@ -1,0 +1,7 @@
+{
+ "checkedAt": "2026-12-14T19:06:55.534Z",
+ "commit": "6330cc0db32b619a8dc4f189d6eb0334b6717ff5",
+ "solved": false,
+ "known": true,
+ "detail": "gave UNKNOWN, expected SETTLED"
+}

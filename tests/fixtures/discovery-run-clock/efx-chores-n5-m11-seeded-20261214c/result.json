@@ -1,0 +1,22 @@
+{
+ "kind": "winner",
+ "reason": null,
+ "continuation": {
+  "attempts": 1,
+  "barrenReentries": 0,
+  "closedBy": "result-accepted",
+  "contextTransitions": 0,
+  "continuations": [],
+  "ended": "completed",
+  "environmentReplacements": 0,
+  "failureRetries": 0,
+  "reprompts": 0,
+  "stopPauses": 0,
+  "stopReason": "result-accepted",
+  "unavailableMs": 0,
+  "unavailablePauses": 0,
+  "waitedMs": 0,
+  "wakes": 0,
+  "workspaceRestores": 0
+ }
+}

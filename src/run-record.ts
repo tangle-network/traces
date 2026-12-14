@@ -95,7 +95,7 @@ export interface RunGeneration {
   readonly reopen: RunReopen | null
   readonly stop: RunStopRecord | null
   readonly stoppedAt: RunStopTime | null
-  readonly runtime: { readonly kind: string | null; readonly reason: string | null; readonly source: string | null; readonly settledAt: string | null } | null
+  readonly runtime: { readonly kind: string | null; readonly reason: string | null; readonly source: string | null; readonly settledAt: string | null; readonly turns: RunRootTurns | null } | null
   readonly checks: readonly RunCheckRecord[]
   readonly submissions: RunRecord['submissions']
   /** The root stream's last event before the next reopen, which can come before this generation started. */
@@ -118,6 +118,8 @@ export interface RunRecord {
     readonly source: string | null
     readonly settledAt: string | null
     readonly failure: { readonly at: string | null; readonly message: string | null } | null
+    /** How Runtime drove the root, from the result's `continuation`. */
+    readonly turns: RunRootTurns | null
   } | null
   /** The last event Runtime's root stream recorded before the stopped generation ended. */
   readonly rootStream: { readonly lastAt: string | null; readonly lastSeq: number | null; readonly lastKind: string | null } | null
@@ -135,8 +137,25 @@ export interface RunRecord {
   readonly settle: RunSettleRecord | null
   /** Every check, in time order. */
   readonly checks: readonly RunCheckRecord[]
-  /** Candidates the run submitted, in time order. */
-  readonly submissions: ReadonlyArray<{ readonly at: string; readonly entity: string | null; readonly commit: string | null }>
+  /** Release candidates pushed for the check, in time order: the lifecycle's `submit` rows, which the Lab (`pusher: 'lab'`,
+   *  such as its 30-minute clock tag) or the root pushes. They are not the root's submissions, which `runtime.turns` and
+   *  `declined` count. */
+  readonly submissions: ReadonlyArray<{ readonly at: string; readonly entity: string | null; readonly commit: string | null; readonly pusher: string | null }>
+  /** The root's submissions the Lab declined, by the record that holds them (`reentries.jsonl`, `claims-holds.jsonl`). */
+  readonly declined: ReadonlyArray<{ readonly record: string; readonly count: number }>
+}
+
+/** How Runtime drove a run's root, from its result's `continuation`. */
+export interface RunRootTurns {
+  /** Driver attempts of the root. */
+  readonly attempts: number | null
+  /** Re-prompts after a turn that ended without a result. */
+  readonly reprompts: number | null
+  /** Re-entries after a completed turn whose check was unmet. */
+  readonly continuations: number | null
+  readonly barrenReentries: number | null
+  /** What closed the root, such as `result-accepted` for a submission Runtime accepted. */
+  readonly closedBy: string | null
 }
 
 /** One agent's last recorded act, from the spans a command read. */
@@ -486,8 +505,13 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
   const submissions = lifecycle.flatMap((row) => {
     if (row.event !== 'submit' || at(row) === null) return []
     const evidence = isObject(row.evidence) ? row.evidence : {}
-    return [{ at: at(row)!, entity: str(row.entity), commit: str(evidence.commit) }]
+    return [{ at: at(row)!, entity: str(row.entity), commit: str(evidence.commit), pusher: str(evidence.pusher) }]
   })
+  const declined: Array<{ record: string; count: number }> = []
+  for (const record of ['reentries.jsonl', 'claims-holds.jsonl']) {
+    const rows = await reader.jsonl(record)
+    if (rows.length > 0) declined.push({ record, count: rows.length })
+  }
   const pressedAt = events('press')[0] ?? null
   // The reopens split the run into generations, numbered from one: the press starts the first, each reopen the next.
   const generationOf = (time: string | null): number => 1 + reopens.filter((reopen) => epoch(reopen.at) <= epoch(time)).length
@@ -513,7 +537,9 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
       reopen: opened,
       stop,
       stoppedAt: moments[0] ?? null,
-      runtime: runtimeResult || runtimeSettledAt ? { kind: str(runtimeResult?.kind), reason: str(runtimeResult?.reason), source: str(runtimeResult?.source), settledAt: runtimeSettledAt } : null,
+      runtime: runtimeResult || runtimeSettledAt
+        ? { kind: str(runtimeResult?.kind), reason: str(runtimeResult?.reason), source: str(runtimeResult?.source), settledAt: runtimeSettledAt, turns: turnsOf(runtimeResult) }
+        : null,
       checks: checks.filter((check) => within(check.at)),
       submissions: submissions.filter((submission) => within(submission.at)),
       rootStream: last ? { lastAt: str(last.at), lastSeq: num(last.seq), lastKind: isObject(last.event) ? str(last.event.kind) ?? str(last.event.type) : null } : null,
@@ -542,6 +568,7 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
       source: shown.runtime?.source ?? null,
       settledAt: shown.runtime?.settledAt ?? null,
       failure: failure ? { at: str(failure.at), message: failureError ? str(failureError.message) : null } : null,
+      turns: shown.runtime?.turns ?? null,
     } : null,
     rootStream: shown.rootStream,
     stop: shown.stop,
@@ -553,6 +580,20 @@ export async function readRunRecord(dir: string): Promise<RunRecord | null> {
     settle,
     checks,
     submissions,
+    declined,
+  }
+}
+
+/** The root's turns from a Runtime result's `continuation`, null when it has none. */
+function turnsOf(result: Json | null): RunRootTurns | null {
+  const continuation = result && isObject(result.continuation) ? result.continuation : null
+  if (continuation === null) return null
+  return {
+    attempts: num(continuation.attempts),
+    reprompts: num(continuation.reprompts),
+    continuations: Array.isArray(continuation.continuations) ? continuation.continuations.length : num(continuation.continuations),
+    barrenReentries: num(continuation.barrenReentries),
+    closedBy: str(continuation.closedBy),
   }
 }
 
@@ -628,7 +669,8 @@ function checkText(check: RunCheckRecord): string {
   const stages = check.reached !== null && check.of !== null
     ? `reached ${check.reached} of ${check.of}${check.stages?.length ? ` (${check.stages.join(', ')})` : ''}`
     : 'no stage score'
-  const failed = check.reason === null ? '' : `; failed${check.failedStage ? ` ${check.failedStage}` : ''}: ${oneLine(check.reason, 200)}`
+  // A candidate's check that does not solve is progress read, not a failed submission; the settle check's verdict is the run's.
+  const failed = check.reason === null ? '' : `; ${check.kind === 'settle' ? 'failed' : 'not solved'}${check.failedStage ? ` ${check.failedStage}` : ''}: ${oneLine(check.reason, 200)}`
   return `${stages} on ${short(check.commit)}${failed}${check.known === false ? ' (check unknown)' : ''}`
 }
 
@@ -677,7 +719,25 @@ function runtimeStop(runtime: { readonly kind: string | null; readonly reason: s
 
 function progressText(checks: readonly RunCheckRecord[], submissions: RunRecord['submissions']): string {
   const last = checks.at(-1)
-  return `${checks.length} check(s), ${submissions.length} submission(s)${last ? `; last ${clock(last.at)} ${last.kind}: ${checkText(last)}` : ''}`
+  const byLab = submissions.filter((submission) => submission.pusher === 'lab').length
+  const tagged = byLab === 0 ? '' : ` (${byLab === submissions.length ? 'all' : byLab} tagged by the Lab)`
+  return `${checks.length} check(s), ${submissions.length} release candidate(s)${tagged}${last ? `; last ${clock(last.at)} ${checkKind(last.kind)}: ${checkText(last)}` : ''}`
+}
+
+const checkKind = (kind: RunCheckRecord['kind']): string => (kind === 'submission' ? 'candidate check' : kind)
+
+/** The root's turns and its declined submissions, as one line. */
+function rootText(turns: RunRootTurns | null, declined: RunRecord['declined']): string | null {
+  const count = declined.reduce((sum, row) => sum + row.count, 0)
+  if (turns === null && count === 0) return null
+  const parts: string[] = []
+  if (turns !== null) {
+    const n = (value: number | null, one: string, many: string): string => `${value ?? '?'} ${value === 1 ? one : many}`
+    parts.push(`${n(turns.attempts, 'attempt', 'attempts')}, ${n(turns.reprompts, 'reprompt', 'reprompts')}, ${n(turns.continuations, 'continuation', 'continuations')}`)
+  }
+  parts.push(`${count} submission(s) declined${count > 0 ? ` (${declined.map((row) => `${row.count} in ${row.record}`).join(', ')})` : ''}`)
+  if (turns?.closedBy) parts.push(`closed by ${turns.closedBy}`)
+  return `root: ${parts.join('; ')}`
 }
 
 /** The run's own records as text lines: the stop, the progress at it, the quiet before it, the settle, and any reopen after it. */
@@ -708,13 +768,15 @@ export function renderRunRecordLines(record: RunRecord, quiet: readonly RunQuiet
   const checks = record.checks.filter((check) => epoch(check.at) < boundary)
   const submissions = record.submissions.filter((submission) => epoch(submission.at) < boundary)
   lines.push(`progress at stop: ${progressText(checks, submissions)}`)
+  const root = rootText(runtime?.turns ?? null, record.declined)
+  if (root !== null) lines.push(root)
   const ratio = (check: RunCheckRecord): number => (check.reached ?? 0) / (check.of || 1)
   const best = checks.filter((check) => check.reached !== null).reduce<RunCheckRecord | null>((top, check) => (top === null || ratio(check) > ratio(top) ? check : top), null)
   const lastCheck = checks.at(-1)
   if (best && lastCheck && ratio(best) > ratio(lastCheck)) lines.push(`  best: ${clock(best.at)} ${checkText(best)}`)
   if (submissions.length > 0) {
     const shown = submissions.slice(-4).map((submission) => `${submission.entity ?? 'candidate'} ${hhmm(submission.at)} (${short(submission.commit)})`)
-    lines.push(`  submissions: ${submissions.length > shown.length ? `${submissions.length - shown.length} earlier, then ` : ''}${shown.join(', ')}`)
+    lines.push(`  release candidates: ${submissions.length > shown.length ? `${submissions.length - shown.length} earlier, then ` : ''}${shown.join(', ')}`)
   }
   // In a generation a reopen started, an act or event before that reopen belongs to an earlier one.
   const reopenedAt = read?.reopen ? epoch(read.reopen.at) : Number.NEGATIVE_INFINITY

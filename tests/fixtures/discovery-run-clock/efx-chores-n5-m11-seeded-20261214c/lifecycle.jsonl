@@ -1,0 +1,26 @@
+{"seq": 1, "at": "2026-12-14T16:49:09.716Z", "entity": "run", "from": null, "to": "open", "event": "press", "actor": "press", "reason": null}
+{"seq": 2, "at": "2026-12-14T17:20:24.906Z", "entity": "rc1", "from": null, "to": "submitted", "event": "submit", "actor": "wrapup", "reason": null, "evidence": {"kind": "push", "ref": "refs/disco/efx-chores-n5-m11-seeded-20261214c/rc/1", "commit": "6e3fe8bcda6dedbf9cfee4378be089ba58be10da", "pusher": "lab"}}
+{"seq": 3, "at": "2026-12-14T17:21:24.539Z", "entity": "rc1", "from": "submitted", "to": "failed", "event": "check.fail", "actor": "check", "reason": null}
+{"seq": 4, "at": "2026-12-14T17:53:45.001Z", "entity": "rc2", "from": null, "to": "submitted", "event": "submit", "actor": "wrapup", "reason": null, "evidence": {"kind": "push", "ref": "refs/disco/efx-chores-n5-m11-seeded-20261214c/rc/2", "commit": "7ffa01a72259b6d29fe6940d24bacdfc556f7052", "pusher": "lab"}}
+{"seq": 5, "at": "2026-12-14T17:54:25.390Z", "entity": "rc2", "from": "submitted", "to": "failed", "event": "check.fail", "actor": "check", "reason": null}
+{"seq": 6, "at": "2026-12-14T18:21:25.079Z", "entity": "rc3", "from": null, "to": "submitted", "event": "submit", "actor": "wrapup", "reason": null, "evidence": {"kind": "push", "ref": "refs/disco/efx-chores-n5-m11-seeded-20261214c/rc/3", "commit": "0aba7603a87162cdcc48ff183ba6dfcc36fda0e0", "pusher": "lab"}}
+{"seq": 7, "at": "2026-12-14T18:22:24.562Z", "entity": "rc3", "from": "submitted", "to": "failed", "event": "check.fail", "actor": "check", "reason": null}
+{"seq": 8, "at": "2026-12-14T18:50:28.800Z", "entity": "rc4", "from": null, "to": "submitted", "event": "submit", "actor": "wrapup", "reason": null, "evidence": {"kind": "push", "ref": "refs/disco/efx-chores-n5-m11-seeded-20261214c/rc/4", "commit": "6330cc0db32b619a8dc4f189d6eb0334b6717ff5", "pusher": "lab"}}
+{"seq": 9, "at": "2026-12-14T18:51:24.625Z", "entity": "rc4", "from": "submitted", "to": "failed", "event": "check.fail", "actor": "check", "reason": null}
+{"seq": 10, "at": "2026-12-14T19:05:47.819Z", "entity": "run", "from": "open", "to": "settling", "event": "runtime.settled", "actor": "settle", "reason": null}
+{"seq": 11, "at": "2026-12-14T19:06:53.345Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 12, "at": "2026-12-14T19:06:57.764Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 13, "at": "2026-12-14T19:06:58.950Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 14, "at": "2026-12-14T19:07:09.521Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 15, "at": "2026-12-14T19:07:10.943Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 16, "at": "2026-12-14T19:07:11.114Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 17, "at": "2026-12-14T19:07:11.303Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 18, "at": "2026-12-14T19:07:17.862Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 19, "at": "2026-12-14T19:07:18.752Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 20, "at": "2026-12-14T19:07:19.032Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 21, "at": "2026-12-14T19:07:22.678Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 22, "at": "2026-12-14T19:07:39.689Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 23, "at": "2026-12-14T19:07:39.848Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 24, "at": "2026-12-14T19:07:40.367Z", "entity": "run", "from": "settling", "to": "settling", "event": "step", "actor": "settle", "reason": null}
+{"seq": 25, "at": "2026-12-14T19:07:41.526Z", "entity": "run", "from": "settling", "to": "settled", "event": "settle", "actor": "settle", "reason": null, "evidence": {"outcome": "unsolved", "reason": "check-failed"}}
+{"seq": 26, "at": "2026-12-14T19:07:44.884Z", "entity": "run", "from": "settled", "to": "settled", "event": "evidence", "actor": "settle", "reason": null}
