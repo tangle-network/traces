@@ -7,7 +7,7 @@
  * as `llm.turn`, `file_change` and the rules' tool names do; a call left `running` falls back to `pipelines.ts`'s
  * kinds. Gaming flags and uncalibrated classes are record-only, never above info. Times are epoch seconds.
  */
-import { resolveSpanKind } from '@tangle-network/agent-trace-contract'
+import { LINK_KIND_ATTR, resolveSpanKind } from '@tangle-network/agent-trace-contract'
 import { isInheritedSpan, isRecordedToolCall, SUBAGENT_SPAWN_ATTR, SUBAGENT_SPAWN_TASK_ATTR } from './adapters/provenance.js'
 import { isRuntimeSteer, recordedAgentName, recordedNodeLabel, sessionIdFromAttributes, TRACE_ID_MINTED_ATTR } from './attributes.js'
 import { distinctSpans, spanKey } from './span-identity.js'
@@ -542,6 +542,16 @@ function readLatency(edges: BehaviorMailEdge[], turnStarts: ReadonlyMap<string, 
   }
 }
 
+/** A steer request is read when the round its input delivered starts: the earliest span its producer linked `steered_by` to any copy of it. */
+function deliveredSteers(acc: Accumulator): void {
+  for (const [physical, key] of acc.steerCopies) {
+    const edge = acc.steers.get(key), at = acc.deliveredAt.get(physical)
+    if (edge === undefined || at === undefined || at < edge.at) continue
+    const minutes = round((at - edge.at) / 60, 1)
+    if (edge.read_latency_min === null || minutes < edge.read_latency_min) edge.read_latency_min = minutes
+  }
+}
+
 function mailSummary(edges: readonly BehaviorMailEdge[], steerSpans: number): BehaviorMailSummary {
   const byKind: Record<string, number> = {}
   for (const e of edges) byKind[e.kind] = (byKind[e.kind] || 0) + 1
@@ -588,7 +598,11 @@ function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArra
 interface Mark { readonly t: number; readonly activeAt: number | null; readonly cat: BehaviorCategory; readonly span: string; readonly ok?: boolean }
 /** A node once its spans are read: its row as read alone, and what the run's windows, links and read latency need. */
 interface ReadNode { readonly node: BehaviorNode; readonly n: Omit<RawNode, 'spans'>; readonly marks: Mark[]; readonly segs: Segment[]; readonly streaks: BehaviorStreak[]; readonly turns: number[] }
-interface Accumulator { flags: BehaviorFlag[]; streaks: BehaviorStreak[]; stalls: BehaviorStall[]; edges: BehaviorMailEdge[]; steers: Map<string, BehaviorMailEdge>; steerSpans: Set<string>; spawned: Map<string, Spawn> }
+interface Accumulator {
+  flags: BehaviorFlag[]; streaks: BehaviorStreak[]; stalls: BehaviorStall[]; edges: BehaviorMailEdge[]; steers: Map<string, BehaviorMailEdge>; steerSpans: Set<string>; spawned: Map<string, Spawn>
+  /** Each recorded steer span's request key, and the earliest start of a span linked `steered_by` to a span. */
+  steerCopies: Map<string, string>; deliveredAt: Map<string, number>
+}
 
 // A Runtime request can appear in the OTLP of every session after re-entry. Its operation
 // belongs to the run and target. The containing session is neither its sender nor proof of a read.
@@ -600,6 +614,7 @@ function recordSteer(span: OtlpSpan, acc: Accumulator): void {
   const target = str(a['tangle.node.id']) ?? sessionIdFromAttributes(a)
   const operation = str(a['agent.operation.id'])
   const key = operation && run ? JSON.stringify([run, target, operation]) : physical
+  acc.steerCopies.set(physical, key)
   if (acc.steers.has(key)) return
   acc.steers.set(key, { kind: 'steer', from: str(a['tangle.steer.source']) ?? str(a['tangle.actor']) ?? 'unknown',
     to: target ?? null, at: ts(span.start_time), span: span.span_id, ok: !failed(span), detail: operation ?? '', read_latency_min: null })
@@ -697,6 +712,7 @@ function runResult(read: readonly ReadNode[], acc: Accumulator, W: number, spanC
   }
   const edges = [...acc.edges, ...acc.steers.values()].sort((a, b) => a.at - b.at || a.span.localeCompare(b.span))
   readLatency(edges, new Map(read.map((r) => [r.node.id, r.turns])))
+  deliveredSteers(acc)
   return {
     policy: { ...BEHAVIOR_POLICY, window_s: W },
     run: { t0, t1, n_windows: nwin, spans: spanCount, ...(stopped === undefined ? {} : { stopped: stopped.filter((pause) => pause.to > t0) }) },
@@ -708,7 +724,7 @@ function runResult(read: readonly ReadNode[], acc: Accumulator, W: number, spanC
 
 /** Behavior over spans handed in a session at a time: each `add` reads its nodes and keeps only what the run-wide pass needs, so a week of sessions is never held at once. */
 export function behaviorReader({ windowMs = 300_000, now = Date.now() / 1000, actsBefore, stopped: given }: BehaviorOptions = {}): { add(spans: readonly OtlpSpan[]): void; result(sourceGaps?: readonly string[]): BehaviorResult } {
-  const acc: Accumulator = { flags: [], streaks: [], stalls: [], edges: [], steers: new Map(), steerSpans: new Set(), spawned: new Map() }
+  const acc: Accumulator = { flags: [], streaks: [], stalls: [], edges: [], steers: new Map(), steerSpans: new Set(), spawned: new Map(), steerCopies: new Map(), deliveredAt: new Map() }
   const stopped = given === undefined ? undefined : [...given].filter((pause) => pause.to > pause.from).sort((a, b) => a.from - b.from)
   const read: ReadNode[] = []
   let spanCount = 0
@@ -724,6 +740,13 @@ export function behaviorReader({ windowMs = 300_000, now = Date.now() / 1000, ac
       spanCount += spans.length
       unplaced += distinct.length - spans.length
       observedCalls += distinct.filter(isRecordedToolCall).length
+      for (const span of spans) {
+        for (const link of span.links ?? []) {
+          if (link.attributes?.[LINK_KIND_ATTR] !== 'steered_by') continue
+          const steer = spanKey(link.trace_id, link.span_id), at = ts(span.start_time)
+          acc.deliveredAt.set(steer, Math.min(acc.deliveredAt.get(steer) ?? at, at))
+        }
+      }
       // External requests can arrive while a tool is running. They do not end its activity interval.
       const activity = spans.filter(span => {
         if (!isRuntimeSteer(span)) return true

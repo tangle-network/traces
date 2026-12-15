@@ -70,6 +70,18 @@ describe('traces behavior', () => {
     expect(report.windows.some(window => window.category === 'idle' && window.waiting && !window.calibrated && window.span_ids.length > 0)).toBe(true)
   })
 
+  it('reads a steer request at the round its input delivered, the span linked steered_by to it', async () => {
+    // The Lab steered the root at 13:19:36Z and the round that delivered it started at 13:23:09Z; no round delivered the second request.
+    const file = join(dirname(FIXTURE), 'behavior-delivered-steer.otlp.jsonl')
+    const cli = await runCli(['behavior', file, '--format', 'json'], { env })
+    expect(cli.code, cli.stderr).toBe(0)
+    const report = JSON.parse(cli.stdout) as BehaviorResult
+    expect(report.mail.summary).toMatchObject({ steers: 2, steer_spans: 2, read: 1, p50_min: 3.6 })
+    expect(report.mail.edges.map(edge => [edge.from, edge.read_latency_min])).toEqual([
+      ['discovery-lab/operator', 3.6], ['discovery-lab/keeper/live-feedback', null],
+    ])
+  })
+
   it('keeps native session identity and links a coordinating actor only when the selected spans agree', async () => {
     const root = row('session', 'AGENT', '0000000000000001', { 'tangle.node.id': 'director' })
     const tool = (attributes: Record<string, unknown>) => row('Read', 'TOOL', '0000000000000002', attributes)
