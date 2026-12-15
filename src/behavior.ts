@@ -50,6 +50,7 @@ const COMMUNICATE_TOOLS = new Set(['steer_agent', 'spawn_worker', 'report_blocke
 /** A shell call that runs `fleet send [flags] <target>`: a message to another lane. */
 const FLEET_SEND_RE = /\bfleet send(?:\s+--?(?:id|reason)[= ]\S+|\s+--?[\w-]+)*\s+([\w.@:/-]+)/u
 const SHELL_TOOLS = new Set(['bash', 'execcommand', 'exec', 'shell'])
+export const isShellTool = (name: string): boolean => SHELL_TOOLS.has(toolKey(name))
 // A foreground sleep at the start has a known duration. Shell text that merely mentions sleep,
 // backgrounds it or uses a computed duration supplies no such interval.
 const FOREGROUND_SLEEP = /^\s*(?:\/(?:usr\/)?bin\/)?sleep[ \t]+(\d+(?:\.\d+)?)([smhd]?)[ \t]*(?=;|&&|\n|$)/u

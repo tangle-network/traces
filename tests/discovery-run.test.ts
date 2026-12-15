@@ -59,6 +59,46 @@ beforeAll(async () => {
 })
 
 describe('a Discovery run by its id', () => {
+  // Two real Runtime stream excerpts. Shift the clock, replace each distinct tool, ID, input
+  // and output with an ordinal, preserve empty results and failure envelopes, and omit every
+  // other event. The empty journal is only a run-directory marker: no model spans are available.
+  it('keeps recurring command results separate from model calls, changed results and other attempts', async () => {
+    const root = join(dirname(RUNS), 'progress-pairs')
+    for (const harness of ['codex', 'pi']) {
+      const run = join(root, harness)
+      const json = await runCli(['behavior', run, '--format', 'json'], { env })
+      expect(json.code, json.stderr).toBe(0)
+      const result = JSON.parse(json.stdout)
+      expect(result.coverage.tool_calls).toBe(0)
+      expect(result.categories).toBeNull()
+      const evidence = result.run_record.rootToolPairs
+      if (harness === 'codex') {
+        // One command changes from a failed file check to an empty result. A different one
+        // lacks a result. Three recurring callers are interleaved, not consecutive retries.
+        expect(evidence).toMatchObject({
+          calls: 17, shell: 17, matched: 16, comparable: 16, failed: 7, unknownStatus: 9,
+          groups: 4, repeats: 11, repeatedFailures: 5,
+          largest: [
+            { firstSeq: 6302, lastSeq: 6363, calls: 5, status: 'unknown', exitCode: null },
+            { firstSeq: 6309, lastSeq: 6369, calls: 5, status: 'error', exitCode: null },
+            { firstSeq: 6329, lastSeq: 6367, calls: 3, status: 'unknown' },
+            { firstSeq: 2452, lastSeq: 2458, calls: 2, status: 'error' },
+          ],
+        })
+        const text = await runCli(['behavior', run], { env })
+        expect(text.code, text.stderr).toBe(0)
+        expect(text.stdout).toContain('11 repeats after the first (5 failures)')
+        expect(text.stdout).toContain('5× same shell input and result · error · seq 6309–6369')
+        expect(text.stdout).not.toMatch(/input-3|error-0|call-5/)
+      } else {
+        // The same read and response recur in four Pi attempts. Two in one attempt have
+        // the same input and different results. Two calls did not capture arguments.
+        expect(evidence).toMatchObject({ calls: 8, matched: 8, comparable: 6, groups: 0, repeats: 0, largest: [] })
+      }
+      expect(json.stdout).not.toMatch(/input-3|output-2|error-0|call-5/)
+    }
+  })
+
   it('says who stopped it and why, how far its checks got, and that its root kept acting after its stream went quiet', async () => {
     const json = await runCli(['behavior', KISSING, '--format', 'json'], { env })
     expect(json.code, json.stderr).toBe(0)

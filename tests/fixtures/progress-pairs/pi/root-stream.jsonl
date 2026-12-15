@@ -1,0 +1,16 @@
+{"seq":2,"at":"2026-01-01T00:00:00.000Z","attempt":1,"event":{"kind":"tool_call","toolName":"tool-1","toolCallId":"call-1","args":{"key":"input-1"}}}
+{"seq":8,"at":"2026-01-01T00:00:00.037Z","attempt":1,"event":{"kind":"tool_result","toolName":"tool-1","toolCallId":"call-1","result":"output-2"}}
+{"seq":15,"at":"2026-01-01T00:00:07.992Z","attempt":1,"event":{"kind":"tool_call","toolName":"tool-2","toolCallId":"call-2","args":{}}}
+{"seq":22,"at":"2026-01-01T00:00:07.998Z","attempt":1,"event":{"kind":"tool_result","toolName":"tool-2","toolCallId":"call-2","result":"output-3"}}
+{"seq":88,"at":"2026-01-01T00:04:35.617Z","attempt":1,"event":{"kind":"tool_call","toolName":"tool-3","toolCallId":"call-3","args":{}}}
+{"seq":90,"at":"2026-01-01T00:04:36.114Z","attempt":1,"event":{"kind":"tool_result","toolName":"tool-3","toolCallId":"call-3","result":"output-4"}}
+{"seq":960,"at":"2026-01-01T01:04:44.851Z","attempt":2,"event":{"kind":"tool_call","toolName":"tool-4","toolCallId":"call-4","args":{"key":"input-5"}}}
+{"seq":962,"at":"2026-01-01T01:04:44.852Z","attempt":2,"event":{"kind":"tool_call","toolName":"tool-1","toolCallId":"call-5","args":{"key":"input-1"}}}
+{"seq":965,"at":"2026-01-01T01:04:44.854Z","attempt":2,"event":{"kind":"tool_result","toolName":"tool-1","toolCallId":"call-5","result":"output-2"}}
+{"seq":968,"at":"2026-01-01T01:04:46.346Z","attempt":2,"event":{"kind":"tool_result","toolName":"tool-4","toolCallId":"call-4","result":"output-6"}}
+{"seq":1052,"at":"2026-01-01T01:17:08.645Z","attempt":2,"event":{"kind":"tool_call","toolName":"tool-4","toolCallId":"call-6","args":{"key":"input-5"}}}
+{"seq":1054,"at":"2026-01-01T01:17:08.652Z","attempt":2,"event":{"kind":"tool_result","toolName":"tool-4","toolCallId":"call-6","result":"output-7"}}
+{"seq":1987,"at":"2026-01-01T01:54:03.684Z","attempt":5,"event":{"kind":"tool_call","toolName":"tool-1","toolCallId":"call-7","args":{"key":"input-1"}}}
+{"seq":1991,"at":"2026-01-01T01:54:04.153Z","attempt":5,"event":{"kind":"tool_result","toolName":"tool-1","toolCallId":"call-7","result":"output-2"}}
+{"seq":3184,"at":"2026-01-01T02:32:42.506Z","attempt":7,"event":{"kind":"tool_call","toolName":"tool-1","toolCallId":"call-8","args":{"key":"input-1"}}}
+{"seq":3191,"at":"2026-01-01T02:32:42.511Z","attempt":7,"event":{"kind":"tool_result","toolName":"tool-1","toolCallId":"call-8","result":"output-2"}}
