@@ -8,6 +8,7 @@
 import { BEHAVIOR_POLICY, behaviorReader, renderBehaviorText } from './behavior.js'
 import type { CollectedSpans } from './cli-span-input.js'
 import type { CliArgs } from './cli-selection-types.js'
+import { rootToolPairs, renderRootPairs } from './root-tool-pairs.js'
 import { workflowIssueText } from './session-workflow.js'
 import { CliError } from './commands.js'
 import type { OtlpSpan } from './otlp.js'
@@ -31,7 +32,11 @@ export async function cmdBehavior(args: CliArgs, forEachBatch: (onBatch: (spans:
     ...(args.window === undefined ? {} : { windowMs: args.window }), ...(now === undefined ? {} : { now }), ...(actsBefore === undefined ? {} : { actsBefore }),
     ...(between === undefined ? {} : { stopped: between.stopped }),
   })
-  const selection = await forEachBatch(async (spans) => reader.add(spans))
+  const [selection, pairs] = await Promise.all([
+    forEachBatch(async (spans) => reader.add(spans)),
+    record && runDir ? rootToolPairs(runDir, record) : null,
+  ])
+  const progress = pairs ? { rootToolPairs: pairs } : {}
   const gaps = [
     ...(selection.sourceGaps ?? []),
     ...(selection.unread?.length ? [`${selection.unread.length} selected session(s) were unreadable`] : []),
@@ -55,12 +60,12 @@ export async function cmdBehavior(args: CliArgs, forEachBatch: (onBatch: (spans:
   }
   if (result === undefined) {
     // The run's own records still say why it stopped and how far it got; the categories need acts.
-    const runRecord = { ...record!, quiet: [] }
+    const runRecord = { ...record!, ...progress, quiet: [] }
     const doc = { policy: { ...BEHAVIOR_POLICY, window_s: (args.window ?? 300_000) / 1000 }, run_record: runRecord, categories: null, reason: unavailable,
       coverage: { input_spans: selection.spanCount, tool_calls: 0, unknowns: [...new Set(gaps)].sort() } }
     process.stdout.write(args.format === 'json'
       ? `${JSON.stringify(doc)}\n`
-      : `${[...renderRunRecordLines(record!), `behavior: categories unavailable: ${unavailable}`, ...doc.coverage.unknowns.map((gap) => `  incomplete: ${gap}`)].join('\n')}\n`)
+      : `${[...renderRunRecordLines(record!), ...renderRootPairs(pairs), `behavior: categories unavailable: ${unavailable}`, ...doc.coverage.unknowns.map((gap) => `  incomplete: ${gap}`)].join('\n')}\n`)
     return
   }
   if (record === null) {
@@ -69,6 +74,6 @@ export async function cmdBehavior(args: CliArgs, forEachBatch: (onBatch: (spans:
   }
   const quiet = quietBeforeStop(record, result.nodes.map((node) => ({ id: node.id, label: node.label, state: node.state, lastActivity: (actsBefore === undefined ? node.last_act : node.last_act_before) ?? null })))
   process.stdout.write(args.format === 'json'
-    ? `${JSON.stringify({ ...result, run_record: { ...record, quiet } })}\n`
-    : `${[...renderRunRecordLines(record, quiet), renderBehaviorText(result)].join('\n')}\n`)
+    ? `${JSON.stringify({ ...result, run_record: { ...record, ...progress, quiet } })}\n`
+    : `${[...renderRunRecordLines(record, quiet), ...renderRootPairs(pairs), renderBehaviorText(result)].join('\n')}\n`)
 }
