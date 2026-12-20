@@ -703,7 +703,7 @@ function generationLine(generation: RunGeneration): string {
   const stopText = stop
     ? `stop requested ${clock(stop.requestedAt)} by ${stop.source ?? 'an unnamed source'}${stop.operator ? ` (operator ${stop.operator})` : ''}: ${oneLine(stop.reason ?? 'no reason recorded', 200)}`
     : stoppedAt ? `stopped at its ${stoppedAt.what} ${clock(stoppedAt.at)}` : 'no stop recorded'
-  const settled = runtimeStop(runtime, clock) ?? (runtime?.settledAt || runtime?.kind ? `Runtime settled ${runtime.settledAt ? `${clock(runtime.settledAt)} ` : ''}${runtime.kind ?? 'result not retained'}${runtime.reason ? `/${runtime.reason}` : ''}` : 'no Runtime settle')
+  const settled = runtimeStop(runtime, clock) ?? (runtime?.settledAt || runtime?.kind ? `Runtime settled ${runtime.settledAt ? `${clock(runtime.settledAt)} ` : ''}${runtime.kind ? `${runtime.kind}${runtime.reason ? `/${runtime.reason}` : ''} (Runtime's label)` : 'result not retained'}` : 'no Runtime settle')
   const stream = rootStream?.lastAt && epoch(rootStream.lastAt) >= epoch(generation.startedAt) ? `root stream last event ${clock(rootStream.lastAt)}` : 'no root stream event in it'
   return `generation ${generation.generation}, ${started}: ${stopText}; ${progressText(generation.checks, generation.submissions)}; ${settled}; ${stream}`
 }
@@ -745,13 +745,15 @@ export function renderRunRecordLines(record: RunRecord, quiet: readonly RunQuiet
   const lines: string[] = []
   const { settle, runtime, stop, stoppedAt } = record
   const runtimeText = runtimeStop(runtime, hhmm) ?? (runtime?.settledAt || runtime?.kind
-    ? `Runtime settled ${runtime.settledAt ? `${hhmm(runtime.settledAt)} ` : ''}${runtime.kind ? `${runtime.kind}${runtime.reason ? `/${runtime.reason}` : ''}` : '(result not retained)'}`
+    ? `Runtime settled ${runtime.settledAt ? `${hhmm(runtime.settledAt)} ` : ''}${runtime.kind ? `${runtime.kind}${runtime.reason ? `/${runtime.reason}` : ''} (Runtime's label)` : '(result not retained)'}`
     : 'no Runtime settle')
   // A settled run that was never reopened is where its settle record says; any other state is news.
   const state = record.state && (record.state.value !== 'settled' || record.reopens.length > 0)
     ? `; now ${record.state.value ?? 'in a state not recorded'} since ${clock(record.state.at)}`
     : ''
-  lines.push(`run ${record.runId}: pressed ${clock(record.pressedAt)}; ${runtimeText}; ${settle ? `settle record ${clock(settle.at)} ${settle.status ?? 'status unknown'}` : 'no settle record'}${state}`)
+  // The settle record is the Lab's verdict, so it leads. Runtime's `winner` only says the root submitted: on
+  // rs-proximity-theory-floor-20261220a a refused root's status-only page settled as Runtime's winner and the Lab's unsolved.
+  lines.push(`run ${record.runId}: pressed ${clock(record.pressedAt)}; ${settle ? `settle record ${clock(settle.at)} ${settle.status ?? 'status unknown'}` : 'no settle record'}; ${runtimeText}${state}`)
   // The generations before the one read, a line each; then the one read in full; then the reopens after it.
   const stopS = stoppedAt === null ? Number.NaN : epoch(stoppedAt.at)
   const read = record.generations.find((candidate) => candidate.stoppedAt !== null && candidate.stoppedAt.at === stoppedAt?.at) ?? record.generations[0]
