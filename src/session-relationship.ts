@@ -1,5 +1,5 @@
 import { sessionIdFromAttributes } from './attributes.js'
-import { isInheritedSpan } from './adapters/provenance.js'
+import { isInheritedSpan, UNLINKED_SUBAGENTS_ATTR, type UnlinkedSubagent } from './adapters/provenance.js'
 import type { OtlpSpan } from './otlp.js'
 import type { SessionRef } from './types.js'
 
@@ -23,6 +23,8 @@ export interface SessionRelationship {
    * a path still on this list after expansion is a child that was NOT joined.
    */
   readonly unjoinedSpawnPaths: readonly string[]
+  /** Subagents read with this session that none of its calls could be linked to. Absent when every one was. */
+  readonly unlinkedSubagents?: readonly UnlinkedSubagent[]
   readonly depth?: number
   readonly agentNickname?: string
   readonly agentRole?: string
@@ -138,6 +140,7 @@ export function describeSessionRelationship(
     if (parentSessionId) ids.delete(parentSessionId)
   }
 
+  const unlinked = stringAttribute(root, UNLINKED_SUBAGENTS_ATTR)
   const role = stringAttribute(root, 'traces.session.role')
   const depth = numberAttribute(root, 'traces.codex.agent_depth')
   const agentNickname = stringAttribute(root, 'traces.codex.agent_nickname')
@@ -161,6 +164,7 @@ export function describeSessionRelationship(
       .filter((sessionId) => !spawnedChildSessionIds.has(sessionId))
       .sort(),
     unjoinedSpawnPaths: [...unjoinedSpawnPaths].sort(),
+    ...(unlinked ? { unlinkedSubagents: JSON.parse(unlinked) as UnlinkedSubagent[] } : {}),
     ...(depth !== undefined ? { depth } : {}),
     ...(agentNickname ? { agentNickname } : {}),
     ...(agentRole ? { agentRole } : {}),

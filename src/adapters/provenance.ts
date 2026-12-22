@@ -65,6 +65,25 @@ export const SUBAGENT_SPAN_ATTR = 'traces.span.subagent'
  */
 export const SUBAGENT_TASK_ATTR = 'traces.span.subagent_task'
 
+/**
+ * Why no call of the session could be linked to the subagent this span came
+ * from. The span hangs off the session root as a placeholder, so a sum that
+ * walks parents must not read it as the root's: `session-scopes.ts` makes each
+ * such subagent a scope of its own.
+ */
+export const SUBAGENT_UNLINKED_ATTR = 'traces.span.subagent_unlinked'
+
+/** Every {@link UnlinkedSubagent} of the batch as a JSON list, stamped on the root span. */
+export const UNLINKED_SUBAGENTS_ATTR = 'traces.session.unlinked_subagents'
+
+export interface UnlinkedSubagent {
+  /** The transcript, relative to the session's `subagents` directory. */
+  readonly agentPath: string
+  /** The words an unjoined Codex child is reported with (`unjoined-child` in session-workflow.ts). */
+  readonly reason: 'not-found' | 'ambiguous'
+  readonly detail: string
+}
+
 /** Count of subagent spans in the batch, stamped on the root span. */
 export const SUBAGENT_SPAN_COUNT_ATTR = 'traces.session.subagent_span_count'
 

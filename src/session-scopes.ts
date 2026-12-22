@@ -2,7 +2,7 @@
 import { distinctSpans } from './span-identity.js'
 import { ATTR, hasRuntimeDriverMeter, indexSessionIdsByTrace } from './attributes.js'
 import { buildSpanRunTree } from './run-span-tree.js'
-import { isSubagentSpan } from './adapters/provenance.js'
+import { isSubagentSpan, SUBAGENT_SPAN_ATTR, SUBAGENT_UNLINKED_ATTR } from './adapters/provenance.js'
 import type { OtlpSpan } from './otlp.js'
 import type { UnreadSessionFact } from './session-facts.js'
 
@@ -10,6 +10,8 @@ export interface TraceGroup {
   readonly traceId: string
   readonly sessionId: string | null
   readonly spans: OtlpSpan[]
+  /** Set on a subagent no call could be linked to: the session it was read with, and why. */
+  readonly unlinked?: { readonly sessionId: string | null; readonly reason: string }
 }
 
 /** Explain an unavailable session when a window or a composite run still has other scopes to read. */
@@ -39,7 +41,54 @@ export function groupByTrace(spans: readonly OtlpSpan[]): TraceGroup[] {
 /** Runtime driver meters are exclusive to their node, including when their spans arrive in an export. */
 export function factScopes(trace: TraceGroup, includeSubagents?: boolean): TraceGroup[] {
   const split = includeSubagents ?? trace.spans.some(hasRuntimeDriverMeter)
-  return split ? canonicalNodeScopes(trace) : [trace]
+  return separateUnlinked(trace).flatMap((group) => split ? canonicalNodeScopes(group) : [group])
+}
+
+/**
+ * The trace without its unlinked subagents, then each of those as a scope of
+ * its own with whatever hangs under it. Its records count there once and in no
+ * other scope: no call says which agent they are a part of.
+ */
+function separateUnlinked(trace: TraceGroup): TraceGroup[] {
+  if (!trace.spans.some((span) => text(span, SUBAGENT_UNLINKED_ATTR))) return [trace]
+  const byId = new Map(trace.spans.map((span) => [span.span_id, span]))
+  const ownScope = (span: OtlpSpan): string | null =>
+    text(span, SUBAGENT_UNLINKED_ATTR) ? text(span, 'traces.span.subagent_session_id') ?? null : null
+  const scopeOf = (span: OtlpSpan): string | null => {
+    const seen = new Set<OtlpSpan>()
+    for (let at: OtlpSpan | undefined = span; at && !seen.has(at); at = byId.get(at.parent_span_id ?? '')) {
+      const scope = ownScope(at)
+      if (scope) return scope
+      seen.add(at)
+    }
+    return null
+  }
+  const linked: OtlpSpan[] = []
+  const children = new Map<string, { reason: string; spans: OtlpSpan[] }>()
+  for (const span of trace.spans) {
+    const scope = scopeOf(span)
+    if (scope === null) {
+      linked.push(span)
+      continue
+    }
+    const child = children.get(scope) ?? { reason: '', spans: [] }
+    children.set(scope, child)
+    if (ownScope(span) === null) {
+      child.spans.push(span)
+      continue
+    }
+    child.reason ||= text(span, SUBAGENT_UNLINKED_ATTR)!
+    const attributes: Record<string, unknown> = { ...span.attributes, [ATTR.SESSION_ID]: scope }
+    delete attributes[SUBAGENT_SPAN_ATTR]
+    const parent = byId.get(span.parent_span_id ?? '')
+    child.spans.push({ ...span, attributes, parent_span_id: parent && scopeOf(parent) === scope ? span.parent_span_id : null })
+  }
+  return [
+    { ...trace, spans: linked },
+    ...[...children].map(([sessionId, { reason, spans }]) => ({
+      traceId: trace.traceId, sessionId, spans, unlinked: { sessionId: trace.sessionId, reason },
+    })),
+  ]
 }
 
 /** A parent's sheet can include folded child records. A source receipt binds the selected

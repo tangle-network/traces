@@ -36,6 +36,8 @@ A fact the spans cannot support reads `unknown` with the reason. A selection of 
 
 Three rules hold for every field. Tool, turn and command facts are about this session's own agent: a subagent's work is named in `subagents` and counted in `subagentTools` (by tool name, with failures), and those calls stay out of the parent's tool totals. Token totals include model calls folded in under `traces.span.subagent`; an exclusive child sheet keeps those calls, so the parent does not add them twice. Every fact names its `spanIds`. A fact the spans cannot support is `null` with its reason, never a guess and never a silent zero; `partial` marks a value known to be incomplete.
 
+A Claude Code Workflow subagent that no call of its session can be linked to is a row of its own after that session. Its `unlinked` names the session it was read with and the reason, its `parentSessionId` is null, and no other row counts its tokens, cost or tools. Stderr names it as an `unjoined child`, as it does a Codex child no session file joins.
+
 | Fact | What it is |
 |---|---|
 | `toolCalls`, `toolCallsByName` | tool calls this session's agent made, by name. A Codex command that checks work is `exec_command.verify` |

@@ -34,7 +34,8 @@ export type SessionWorkflowIssue =
     }
   | {
       /**
-       * A child the parent demonstrably spawned that no session file could be joined to.
+       * A child the parent demonstrably spawned that no session file could be joined to, or a
+       * child's transcript kept with the session that no call of it could be linked to.
        *
        * This exists so a silent miss can never read as clean. `--workflow` used to report
        * `0 relationship issues` for a codex parent with three `spawn_agent` calls and three child
@@ -46,6 +47,8 @@ export type SessionWorkflowIssue =
       readonly agentPath: string
       readonly reason: 'not-found' | 'ambiguous' | 'unsupported'
       readonly candidates?: readonly string[]
+      /** What the records say, when they say more than `reason`. */
+      readonly detail?: string
     }
   | {
       readonly kind: 'unresolved-parent-task'
@@ -67,7 +70,8 @@ export function workflowIssueText(issue: SessionWorkflowIssue): string {
   }
   if (issue.kind === 'unjoined-child') {
     return `unjoined child ${issue.agentPath} spawned by ${issue.parentSessionId}: ${issue.reason}` +
-      (issue.candidates ? ` (${issue.candidates.join(', ')})` : '')
+      (issue.candidates ? ` (${issue.candidates.join(', ')})` : '') +
+      (issue.detail ? ` (${issue.detail})` : '')
   }
   return `${issue.kind} ${issue.sessionId}, referenced as ${issue.relation} by ${issue.referencedBySessionId}`
 }
@@ -479,6 +483,9 @@ export async function collectSessionWorkflow(
           ...(resolution.candidates ? { candidates: resolution.candidates } : {}),
         })
       }
+    }
+    for (const child of relationship.unlinkedSubagents ?? []) {
+      issues.push({ kind: 'unjoined-child', parentSessionId: relationship.sessionId, ...child })
     }
     // The join is folded into the parent's own relationship, so the child reaches the queue
     // through the one reference path and the reverse-link check sees a parent that claims it.

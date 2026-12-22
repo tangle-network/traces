@@ -1,6 +1,7 @@
 import { relative } from 'node:path'
 import { span, type OtlpSpan } from '../otlp.js'
 import { toolIoAttributes } from './tool-io.js'
+import { subagentsOwnSpans } from './claude-workflow.js'
 import { SUBAGENT_SPAN_ATTR, SUBAGENT_TASK_ATTR, SYNTHESIZED_SPAN_ATTR, SYNTHESIZED_SOURCE_ATTR } from './provenance.js'
 const SPAWN_TYPE_ATTR = 'traces.claude.subagent_type'
 const SUBAGENT_TRANSCRIPT_ATTR = 'traces.claude.subagent_transcript'
@@ -26,7 +27,9 @@ export function subagentLifecycleSpan(
 ): OtlpSpan | undefined {
   let first: string | undefined
   let last: string | undefined
-  for (const item of parsed.spans) {
+  // A relayed user request is no part of the agent's window, unless nothing else is on record.
+  const own = subagentsOwnSpans(parsed.spans)
+  for (const item of own.length > 0 ? own : parsed.spans) {
     for (const stamp of [item.start_time, item.end_time]) {
       const value = Date.parse(stamp)
       if (!Number.isFinite(value)) continue

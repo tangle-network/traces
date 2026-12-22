@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { buildSpanRunTree, computeSessionFacts } from '../src/index.js'
+import { buildSpanRunTree, computeSessionFacts, describeSessionRelationship } from '../src/index.js'
 import { ClaudeAdapter } from '../src/adapters/claude.js'
 import type { OtlpSpan } from '../src/otlp.js'
 import type { SessionRef } from '../src/types.js'
@@ -111,6 +111,16 @@ function writeWorkflowChild(
     join(workflowDir, `agent-${turn}.meta.json`),
     JSON.stringify({ agentType: 'workflow-subagent', spawnDepth: 1 }),
   )
+}
+
+/** The unlinked subagents a session reports, once none of their records hangs under a Workflow call. */
+async function unlinkedIn(path: string): Promise<unknown> {
+  const spans = await new ClaudeAdapter().parse(refFor(path))
+  const calls = new Set(spans.filter((item) => item.attributes['tool.name'] === 'Workflow').map((item) => item.span_id))
+  const children = spans.filter((item) => item.attributes['traces.span.subagent'] === true)
+  expect(children.length).toBeGreaterThan(0)
+  expect(children.some((item) => calls.has(item.parent_span_id ?? ''))).toBe(false)
+  return describeSessionRelationship(refFor(path), spans).unlinkedSubagents
 }
 
 describe('Claude Workflow subagents', () => {
@@ -336,7 +346,7 @@ describe('Claude Workflow subagents', () => {
     ]))
   })
 
-  it('rejects two matching Workflow calls at the same timestamp', async () => {
+  it('reports a child two Workflow calls claim at the same timestamp as unlinked, under neither', async () => {
     const path = join(dir, 'ambiguous-call.jsonl')
     const workflowDir = join(
       dir,
@@ -364,9 +374,11 @@ describe('Claude Workflow subagents', () => {
     )
     writeWorkflowChild(workflowDir, 'child', '01')
 
-    await expect(new ClaudeAdapter().parse(refFor(path))).rejects.toThrow(
-      'parent call is ambiguous',
-    )
+    expect(await unlinkedIn(path)).toEqual([{
+      agentPath: 'workflows/wf-ambiguous/agent-child.jsonl',
+      reason: 'ambiguous',
+      detail: '2 Workflow calls that returned run wf-ambiguous started at the same time',
+    }])
   })
 
   it('rejects a Workflow transcript directory outside the selected trace store', async () => {
@@ -393,7 +405,7 @@ describe('Claude Workflow subagents', () => {
     )
   })
 
-  it('rejects a child whose declared transcript directory does not match its files', async () => {
+  it('reports a child whose declared transcript directory does not match its files as unlinked', async () => {
     const path = join(dir, 'mismatched.jsonl')
     const actualDir = join(dir, 'mismatched', 'subagents', 'workflows', 'wf-real')
     const declaredDir = join(
@@ -413,9 +425,11 @@ describe('Claude Workflow subagents', () => {
     )
     writeWorkflowChild(actualDir, 'real', '00')
 
-    await expect(new ClaudeAdapter().parse(refFor(path))).rejects.toThrow(
-      'transcript directory does not match',
-    )
+    expect(await unlinkedIn(path)).toEqual([{
+      agentPath: 'workflows/wf-real/agent-real.jsonl',
+      reason: 'not-found',
+      detail: 'the Workflow call that returned run wf-real names another transcript directory',
+    }])
   })
 
   it('rejects conflicting structured and text Workflow identities', async () => {

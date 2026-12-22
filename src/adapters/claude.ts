@@ -47,14 +47,17 @@ import { claudeActor, claudePromptStartsTask } from './actor.js'
 import { collectClaudeSubagentSources } from './claude-subagent-sources.js'
 import {
   bindWorkflowRuns,
-  bindWorkflowSubagent,
   ClaudeTaskScopeError,
   createWorkflowProjectionIndex,
   indexWorkflowResults,
   indexWorkflowTools,
+  isRelayedWorkflowRequest,
+  linkWorkflowSubagent,
+  RELAYED_REQUEST_ATTR,
   resolveWorkflowRunReference,
-  selectWorkflowBinding,
   structuredWorkflowRunReference,
+  workflowSubagentStartedAt,
+  type UnlinkedWorkflowSubagent,
   type WorkflowProjectionIndex,
   type WorkflowRunBinding,
   type WorkflowRunReference,
@@ -66,7 +69,10 @@ import {
   SUBAGENT_SPAWN_ATTR,
   SUBAGENT_SPAWN_TASK_ATTR,
   SUBAGENT_TASK_ATTR,
+  SUBAGENT_UNLINKED_ATTR,
+  UNLINKED_SUBAGENTS_ATTR,
   isSubagentSpan,
+  type UnlinkedSubagent,
 } from './provenance.js'
 import { toolIoAttributes } from './tool-io.js'
 import { appendSourceAttributes, sourceOf, textSources, type SourceReferences } from '../source-location.js'
@@ -791,6 +797,7 @@ function consumeClaudeEvent(
       const userParent = inStreamParent(event.parentToolUseId, state)
       const prompt = pushPrompt(ctx, state, uid, 'user', userParent ? userParent.span.span_id : ctx.rootParent, { ...event, prompt: event.prompt }, actor, machine)
       if (userParent) prompt.attributes[ATTR.parentConfidence] = userParent.confidence
+      if (event.isSidechain && isRelayedWorkflowRequest(event.prompt)) prompt.attributes[RELAYED_REQUEST_ATTR] = true
     }
     for (const result of event.results) {
       backfillResult(state.toolSpanByUseId.get(result.toolUseId), event.timestamp, result)
@@ -1065,8 +1072,8 @@ interface ClaudeSubagentFile {
   parentToolUseId?: string
   /** How `parentToolUseId` was chosen; absent means the child recorded it. */
   parentConfidence?: ParentConfidence
-  /** The Workflow run this child belongs to when no call in the session returned it. */
-  unlinkedWorkflowRun?: string
+  /** Set on a Workflow child no call could be linked to: its run, why, and the calls that returned the run. */
+  unlinked?: UnlinkedWorkflowSubagent & { runId: string; toolUseIds: readonly string[] }
   parsed?: ParsedStream
 }
 
@@ -1115,27 +1122,6 @@ async function parseClaudeSubagent(
   options.signal?.throwIfAborted()
   agent.parsed = finishClaudeStream(state)
   return agent.parsed
-}
-
-function firstSubagentTimestamp(agent: ClaudeSubagentFile, parsed: ParsedStream): string {
-  let earliest: { timestamp: string; milliseconds: number } | undefined
-  for (const item of parsed.spans) {
-    const milliseconds = Date.parse(item.start_time)
-    if (!Number.isFinite(milliseconds)) {
-      throw new ClaudeTaskScopeError(
-        `Cannot link Claude Workflow subagent ${agent.file}: child start time is invalid`,
-      )
-    }
-    if (!earliest || milliseconds < earliest.milliseconds) {
-      earliest = { timestamp: item.start_time, milliseconds }
-    }
-  }
-  if (!earliest) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow subagent ${agent.file}: child produced no spans`,
-    )
-  }
-  return earliest.timestamp
 }
 
 function stampSkippedSubagents(root: OtlpSpan, agentIds: readonly string[]): void {
@@ -1391,7 +1377,6 @@ export class ClaudeAdapter implements HarnessTraceAdapter {
       }
       options.signal?.throwIfAborted()
       const workflowLocation = sources.workflowByFile.get(file)
-      const workflowRunId = workflowLocation?.runId
       const agent: ClaudeSubagentFile = {
         file,
         sourceKey,
@@ -1399,29 +1384,24 @@ export class ClaudeAdapter implements HarnessTraceAdapter {
         meta,
         ...(meta.toolUseId ? { parentToolUseId: meta.toolUseId } : {}),
       }
-      if (workflowRunId && !workflowBindings.get(workflowRunId)?.length) {
-        // No Workflow call in this session returned the run (its call was
-        // refused, or it started outside one), so no call can be its parent.
-        // Its children hang off the root with unknown parentage, as a child
-        // whose parent call is missing does, instead of refusing the session.
-        agent.unlinkedWorkflowRun = workflowRunId
-      } else if (workflowRunId) {
-        const runBindings = bindWorkflowSubagent(
-          file,
-          workflowRunId,
-          workflowLocation.transcriptDir,
-          workflowBindings,
-          workflowLocation.sourceTranscriptDir,
-        )
+      if (workflowLocation) {
         const parsed = await parseClaudeSubagent(ref, traceId, agent, options)
-        const { binding, confidence } = selectWorkflowBinding(
-          basename(file),
-          runBindings,
-          firstSubagentTimestamp(agent, parsed),
-          meta.toolUseId,
-        )
-        agent.parentToolUseId = binding.toolUseId
-        agent.parentConfidence = confidence
+        const link = linkWorkflowSubagent({
+          ...workflowLocation,
+          file,
+          startedAt: workflowSubagentStartedAt(parsed.spans),
+          ...(meta.toolUseId ? { toolUseId: meta.toolUseId } : {}),
+        }, workflowBindings)
+        if ('binding' in link) {
+          agent.parentToolUseId = link.binding.toolUseId
+          agent.parentConfidence = link.confidence
+        } else {
+          // No call can be its parent. Its records hang off the root with unknown
+          // parentage, and facts reports them as a row of their own.
+          const { runId } = workflowLocation
+          delete agent.parentToolUseId
+          agent.unlinked = { ...link.unlinked, runId, toolUseIds: (workflowBindings.get(runId) ?? []).map((call) => call.toolUseId) }
+        }
       }
       agents.push(agent)
     }
@@ -1458,6 +1438,8 @@ export class ClaudeAdapter implements HarnessTraceAdapter {
         // No spawn id stays: it cannot be placed on an older turn. Same for a descendant.
         // A spawn id outside this turn stays out.
         if (agent.parentToolUseId !== undefined && !main.toolSpanByUseId.has(agent.parentToolUseId)) continue
+        // Every call that returned an unlinked child's run is outside this turn, so the child is too.
+        if (agent.unlinked?.toolUseIds.length && !agent.unlinked.toolUseIds.some((id) => main.toolSpanByUseId.has(id))) continue
         pending.push(agent)
       }
       for (let cursor = 0; cursor < pending.length; cursor += 1) {
@@ -1479,6 +1461,9 @@ export class ClaudeAdapter implements HarnessTraceAdapter {
     }
 
     const selectedAgents = agents.filter((agent) => selectedAgentIds.has(agent.agentId))
+    const unlinked = selectedAgents.flatMap(({ file, unlinked: why }): UnlinkedSubagent[] =>
+      why ? [{ agentPath: relative(subDir, file), reason: why.reason, detail: why.detail }] : [])
+    if (unlinked.length > 0) out[0]!.attributes[UNLINKED_SUBAGENTS_ATTR] = JSON.stringify(unlinked)
     const parsedByAgentId = new Map<string, ParsedStream>()
     for (const agent of selectedAgents) {
       if (agent.parsed) parsedByAgentId.set(agent.agentId, agent.parsed)
@@ -1515,7 +1500,10 @@ export class ClaudeAdapter implements HarnessTraceAdapter {
         // turns and record window from absorbing work the parent never did.
         Object.assign(item.attributes, foldedChildIdentity(traceId, agent.sourceKey))
         if (task) item.attributes[SUBAGENT_TASK_ATTR] = task
-        if (agent.unlinkedWorkflowRun) item.attributes['traces.claude.workflow_run_unlinked'] = agent.unlinkedWorkflowRun
+        if (agent.unlinked) {
+          item.attributes[SUBAGENT_UNLINKED_ATTR] = agent.unlinked.detail
+          item.attributes['traces.claude.workflow_run_unlinked'] = agent.unlinked.runId
+        }
         if (agent.parentToolUseId && !parentSpan) {
           item.attributes['traces.claude.parent_tool_missing'] = true
           item.attributes['traces.claude.parent_tool_use_id'] = agent.parentToolUseId

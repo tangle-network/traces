@@ -426,10 +426,10 @@ export interface TraceInvestigation {
  * analyst reads; the spans are then dropped. Every part that reads one trace
  * at a time is run trace by trace and merged in selection order, so the
  * result equals one pass over every span. A trace the facts sheet splits into
- * session scopes (its folded subagents, under `facts.includeSubagents`) keeps
- * one rules-and-tool-errors computation per scope: a scope is never charged
- * for another sheet of the same trace, and the trace's earlier scopes are
- * never dropped for its last.
+ * session scopes (an unlinked subagent, or every folded one under
+ * `facts.includeSubagents`) keeps one rules-and-tool-errors computation per
+ * scope: a scope is never charged for another sheet of the same trace, and the
+ * trace's earlier scopes are never dropped for its last.
  */
 export function createTraceInvestigation(opts: Omit<TraceInvestigationOptions, 'spans'>): TraceInvestigation {
   const generatedAt = opts.generatedAt ?? new Date().toISOString()
@@ -497,7 +497,7 @@ export function createTraceInvestigation(opts: Omit<TraceInvestigationOptions, '
             limitKinds.set(limitStop.kind, (limitKinds.get(limitStop.kind) ?? 0) + 1)
             limitStopOfTrace = true
           }
-          const boundary = opts.facts?.includeSubagents && scopeSpans.find(span => span.parent_span_id === null)
+          const boundary = (opts.facts?.includeSubagents || sheet.unlinked) && scopeSpans.find(span => span.parent_span_id === null)
           const scopeId = boundary ? `${traceId}/${boundary.span_id}` : undefined
           const sessionId = sheet.sessionId ?? scopeId ?? sheet.traceId
           const context = ruleContext(scopeSpans, {
