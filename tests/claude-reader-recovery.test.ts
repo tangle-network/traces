@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import type { OtlpSpan } from '../src/otlp.js'
 import { runCli } from './run-cli.js'
 
 /**
- * Two session shapes the Claude reader refused whole, rebuilt from real
+ * Session shapes the Claude reader refused whole, rebuilt from real
  * transcripts with their text redacted and their record structure kept. Each
  * session also holds a Workflow run with a journal, as the real ones do, which
  * is what sends a session through traces' own Claude reader.
@@ -21,6 +21,10 @@ import { runCli } from './run-cli.js'
  *   refused by a hook. Its child cannot be placed under a call, so it hangs off
  *   the session root with unknown parentage, like any child whose parent call
  *   is missing, and the rest of the session still reads.
+ * - A Workflow subagent's transcript opens with the relayed user request, a copy
+ *   of the user's message at the time the user sent it, before the Workflow call.
+ *   The agent starts at its next record, so it links to that call. A child whose
+ *   own first record precedes every call is unlinked: a facts row of its own.
  */
 
 const home = mkdtempSync(join(tmpdir(), 'traces-claude-recovery-'))
@@ -29,6 +33,7 @@ afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 const USAGE_SESSION = '0a1d4e55-0000-4000-8000-0000000000a1'
 const WORKFLOW_SESSION = '0a1d4e55-0000-4000-8000-0000000000b2'
+const RELAY_SESSION = '0a1d4e55-0000-4000-8000-0000000000c3'
 
 type Row = Record<string, unknown>
 
@@ -131,8 +136,61 @@ function writeWorkflowSession(): string {
   return path
 }
 
+type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
+
+const usageOf = (n: number): Usage =>
+  ({ input_tokens: n, output_tokens: 2 * n, cache_read_input_tokens: 3 * n, cache_creation_input_tokens: 4 * n })
+
+/** One Workflow child that billed `usage`: its opening records, then one answer. */
+function writeBilledChild(runId: string, agentId: string, opening: ReadonlyArray<readonly [at: string, text: string]>, answeredAt: string, usage: Usage): void {
+  const transcriptDir = join(project, RELAY_SESSION, 'subagents', 'workflows', runId)
+  mkdirSync(transcriptDir, { recursive: true })
+  const child = { isSidechain: true, agentId, sessionId: RELAY_SESSION, userType: 'external' }
+  const answer = assistant(RELAY_SESSION, `${agentId}-answer`, answeredAt, [{ type: 'text', text: 'REDACTED ANSWER' }], child)
+  writeJsonl(join(transcriptDir, `agent-${agentId}.jsonl`), [
+    ...opening.map(([timestamp, content], index) => ({ type: 'user', uuid: `${agentId}-open-${index}`, timestamp, ...child, message: { role: 'user', content } })),
+    { ...answer, message: { ...(answer.message as Row), usage } },
+  ])
+  writeFileSync(join(transcriptDir, `agent-${agentId}.meta.json`), JSON.stringify({ agentType: 'workflow-subagent', spawnDepth: 1 }))
+}
+
+const RELAYED = '[Workflow harness — user request] REDACTED'
+const COMPUTED = '[Workflow harness — computed task] REDACTED'
+
+/** The user asks at 10:00; `wf-relay` is called at 10:05 and again, resumed, at 10:40. */
+function writeRelaySession(): string {
+  const path = join(project, `${RELAY_SESSION}.jsonl`)
+  mkdirSync(project, { recursive: true })
+  const transcriptDir = join(project, RELAY_SESSION, 'subagents', 'workflows', 'wf-relay')
+  const call = (id: string, at: string): Row[] => [
+    assistant(RELAY_SESSION, `call-${id}`, at, [{ type: 'tool_use', id: `use-${id}`, name: 'Workflow', input: { script: 'REDACTED' } }]),
+    toolResult(RELAY_SESSION, `result-${id}`, at, `use-${id}`, 'REDACTED', { toolUseResult: { runId: 'wf-relay', transcriptDir } }),
+  ]
+  const own = assistant(RELAY_SESSION, 'own', '2026-01-02T10:04:00Z', [{ type: 'text', text: 'REDACTED' }])
+  writeJsonl(path, [
+    { type: 'user', uuid: 'prompt', sessionId: RELAY_SESSION, timestamp: '2026-01-02T10:00:00Z', message: { role: 'user', content: 'REDACTED TASK' } },
+    { ...own, message: { ...(own.message as Row), usage: usageOf(1) } },
+    ...call('first', '2026-01-02T10:05:00Z'),
+    ...call('resumed', '2026-01-02T10:40:00Z'),
+  ])
+  writeBilledChild('wf-relay', 'relayed', [['2026-01-02T10:00:00Z', RELAYED], ['2026-01-02T10:30:00Z', COMPUTED]], '2026-01-02T10:31:00Z', usageOf(10))
+  // The user wrote again at 10:20; the resumed call relayed that message.
+  writeBilledChild('wf-relay', 'resumed', [['2026-01-02T10:20:00Z', RELAYED], ['2026-01-02T10:50:00Z', COMPUTED]], '2026-01-02T10:51:00Z', usageOf(100))
+  writeBilledChild('wf-relay', 'early', [['2026-01-02T10:01:00Z', COMPUTED]], '2026-01-02T10:02:00Z', usageOf(1000))
+  // Launched, and killed before it wrote a record of its own.
+  writeFileSync(join(transcriptDir, 'agent-silent.jsonl'), '')
+  writeJsonl(join(transcriptDir, 'journal.jsonl'), ['relayed', 'resumed', 'early'].map((agentId) =>
+    ({ type: 'started', key: agentId, agentId, phase: 'run', timestamp: '2026-01-02T10:05:00Z' })))
+  return path
+}
+
 interface Facts {
   sessions: Array<{
+    sessionId: string
+    parentSessionId: string | null
+    unlinked?: { sessionId: string; reason: string }
+    toolCalls: { value: number }
+    tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }
     toolCallsByName: { value: Record<string, number> }
     subagentTools: { value: Array<{ name: string; calls: number }> }
   }>
@@ -151,6 +209,7 @@ function parse(path: string, sessionId: string): Promise<OtlpSpan[]> {
 describe('Claude sessions the reader used to refuse whole', () => {
   const usage = writeUsageSession()
   const workflow = writeWorkflowSession()
+  const relay = writeRelaySession()
 
   it('counts a subagent event that a resumed transcript re-emits with its usage zeroed once, with its first billing', async () => {
     await facts(usage)
@@ -165,9 +224,14 @@ describe('Claude sessions the reader used to refuse whole', () => {
 
   it('reads a Workflow run no call in the session returned, its child under the root with unknown parentage', async () => {
     const sheet = await facts(workflow)
-    // The parent's own calls stay its own; both runs' reads are the children's.
+    // The parent's own calls stay its own; the bound run's read is its child's, and the orphan's is on the orphan's row.
+    expect(sheet.sessions).toHaveLength(2)
     expect(sheet.sessions[0]!.toolCallsByName.value).toEqual({ Bash: 1, Workflow: 2 })
-    expect(sheet.sessions[0]!.subagentTools.value).toEqual([{ name: 'Read', calls: 2, failed: 0 }])
+    expect(sheet.sessions[0]!.subagentTools.value).toEqual([{ name: 'Read', calls: 1, failed: 0 }])
+    expect(sheet.sessions[1]!.toolCallsByName.value).toEqual({ Read: 1 })
+    expect(sheet.sessions[1]!.unlinked).toEqual({
+      sessionId: WORKFLOW_SESSION, reason: "no Workflow call of the session's own agent returned run wf-orphan",
+    })
 
     const spans = await parse(workflow, WORKFLOW_SESSION)
     const orphan = spans.filter((item) => String(item.attributes['traces.claude.source_span_id']).startsWith('workflows:wf-orphan:'))
@@ -194,5 +258,48 @@ describe('Claude sessions the reader used to refuse whole', () => {
     expect(bound.some((item) => under(item, call.span_id))).toBe(true)
     expect(orphan.some((item) => calls.some((workflow) => under(item, workflow.span_id)))).toBe(false)
     expect(bound.every((item) => item.attributes['traces.claude.workflow_run_unlinked'] === undefined)).toBe(true)
+  })
+
+  it('links a Workflow subagent by its own first record, not the relayed user request before it', async () => {
+    const spans = await parse(relay, RELAY_SESSION)
+    const byCall = new Map(spans.filter((item) => item.attributes['tool.name'] === 'Workflow').map((item) => [item.span_id, item.start_time]))
+    const lifecycle = (agentId: string): OtlpSpan =>
+      spans.find((item) => item.name === 'subagent.lifecycle' && item.attributes['traces.claude.subagent_agent_id'] === agentId)!
+    expect(byCall.get(lifecycle('relayed').parent_span_id!)).toBe('2026-01-02T10:05:00Z')
+    expect(lifecycle('relayed').start_time).toBe('2026-01-02T10:30:00Z')
+    // Its relayed request came between the two calls; it started after the second.
+    expect(byCall.get(lifecycle('resumed').parent_span_id!)).toBe('2026-01-02T10:40:00Z')
+    expect(byCall.has(lifecycle('early').parent_span_id!)).toBe(false)
+  })
+
+  it('reports a child that cannot be linked as its own row, its tokens in no other', async () => {
+    const run = await runCli(['facts', relay, '--format', 'json'], { env: { HOME: home } })
+    expect(run.code, run.stderr).toBe(0)
+    expect(run.stderr).toContain(`unjoined child workflows/wf-relay/agent-early.jsonl spawned by ${RELAY_SESSION}: not-found`)
+    expect(run.stderr).toContain('unjoined child workflows/wf-relay/agent-silent.jsonl')
+    const { sessions } = JSON.parse(run.stdout) as Facts
+    const tokens = (n: number) => ({ input: 8 * n, output: 2 * n, cacheRead: 3 * n, cacheWrite: 4 * n })
+    expect(sessions.map((row) => row.tokens)).toMatchObject([tokens(1 + 10 + 100), tokens(1000)])
+    expect(sessions[0]!.unlinked).toBeUndefined()
+    expect(sessions[1]).toMatchObject({
+      sessionId: `${RELAY_SESSION}/subagents/workflows:wf-relay:agent-early`,
+      parentSessionId: null,
+      unlinked: { sessionId: RELAY_SESSION, reason: 'it starts before the Workflow call that returned run wf-relay' },
+    })
+
+    const text = await runCli(['facts', relay], { env: { HOME: home } })
+    expect(text.stdout).toContain(`workflows:wf-relay:agent-early claude-code`)
+    expect(text.stdout).toContain(`unlinked subagent in ${RELAY_SESSION.slice(0, 8)}, counted in no other row`)
+  })
+
+  it('leaves an unlinked child out of a turn none of its run\'s calls belong to', async () => {
+    const next = join(project, '0a1d4e55-0000-4000-8000-0000000000d4.jsonl')
+    writeFileSync(next, `${readFileSync(relay, 'utf8').replaceAll('"prompt"', '"prompt-1"')}${JSON.stringify(
+      { type: 'user', uuid: 'prompt-2', sessionId: RELAY_SESSION, timestamp: '2026-01-02T12:00:00Z', message: { role: 'user', content: 'REDACTED NEXT TASK' } })}\n`)
+    const scoped = (taskScope: 'all' | 'latest') => new ClaudeAdapter().parse(
+      { harness: 'claude-code', sessionId: RELAY_SESSION, path: next, cwd: null, mtimeMs: 0 }, { taskScope })
+    const early = (spans: readonly OtlpSpan[]) => spans.some((item) => item.attributes['traces.claude.subagent_agent_id'] === 'early')
+    expect(early(await scoped('all'))).toBe(true)
+    expect(early(await scoped('latest'))).toBe(false)
   })
 })

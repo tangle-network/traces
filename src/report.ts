@@ -29,6 +29,7 @@ import { describeSessionRelationship } from './session-relationship.js'
 import {
   minutesText,
   renderFirstFailure,
+  sheetName,
   sheetText,
   topCounts,
   utcMinute,
@@ -413,7 +414,7 @@ function sessionTable(result: TraceInvestigationResult): string[] {
       cell(String((waste.stalls.value ?? []).length), 6),
       cell(String(signals), 7),
       cell(prs === null ? '?' : `${prs.created.length}/${prs.merged.length}`, 5),
-      sheetText(turns[0]?.text ?? '', 40),
+      sheetText(facts.unlinked ? `unlinked ${sheetName(facts)}` : turns[0]?.text ?? '', 40),
     ].join(' ').trimEnd()
   })
   const head = ['session ', 'harness    ', 'repo                  ', 'active ', 'cost    ', 'waste  ', 'streaks', 'stalls', 'signals', 'PRs  ', 'asked'].join(' ')

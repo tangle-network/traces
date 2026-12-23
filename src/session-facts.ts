@@ -55,7 +55,7 @@ import {
 import { commandTextFromInput, isCodeModeScript, simpleCommands } from './shell-commands.js'
 export type { AgentIdentityFact, AgentIdentityLookup, AgentIdentitySource, AgentIdentitySourceName } from './session-identity.js'
 
-const SESSION_FACTS_MEASUREMENT_VERSION = '10'
+const SESSION_FACTS_MEASUREMENT_VERSION = '11'
 
 /**
  * A half-open time window: a time `t` is inside when `since <= t < until`.
@@ -212,6 +212,13 @@ export interface SessionFacts {
    * its parent. A child's numbers are its own; none is added to its parent's.
    */
   readonly parentSessionId: string | null
+  /**
+   * Set when this is a subagent whose transcript was read with a session, but
+   * which no call of that session could be linked to: the session, and why.
+   * `parentSessionId` is then null, and none of its numbers is in that
+   * session's. Absent on every other sheet.
+   */
+  readonly unlinked?: { readonly sessionId: string | null; readonly reason: string }
   /**
    * The working directory the harness recorded for the session, read from
    * `traces.session.cwd` on the adapter's root span. Null with the reason when
@@ -823,7 +830,7 @@ export function computeSessionFacts(spans: readonly OtlpSpan[], options: Session
   const bounds = windowBounds(options.window)
   return groupByTrace(spans).flatMap(trace => factScopes(trace, options.includeSubagents))
     .sort((left, right) => compareIds(left.traceId, right.traceId))
-    .map((group) => readSession(group.traceId, group.sessionId, group.spans, options, bounds).facts)
+    .map((group) => readSession(group, options, bounds).facts)
 }
 
 function compareIds(left: string, right: string): number {
@@ -862,9 +869,7 @@ function operatingOf(
 }
 
 function readSession(
-  traceId: string,
-  sessionId: string | null,
-  unordered: readonly OtlpSpan[],
+  { traceId, sessionId, spans: unordered, unlinked }: TraceGroup,
   options: SessionFactsOptions,
   bounds: WindowBounds | null,
 ): SessionReading {
@@ -943,6 +948,7 @@ function readSession(
       .filter((span) => span.parent_span_id === null)
       .map((span) => stringAttr(span, 'traces.parent_session_id'))
       .find((id) => id !== null) ?? null,
+    ...(unlinked ? { unlinked } : {}),
     cwd: cwdSpan
       ? { value: stringAttr(cwdSpan, SESSION_CWD_ATTR), spanIds: [cwdSpan.span_id], unavailable: null }
       : {
@@ -1144,7 +1150,7 @@ export function createSessionFactsReportBuilder(options: SessionFactsReportOptio
         return false
       }
     }
-    const reading = readSession(group.traceId, group.sessionId, group.spans, options, bounds)
+    const reading = readSession(group, options, bounds)
     if (constituent && !reading.facts.recordSpans && reading.facts.firstFailure.status !== 'found') return skipUnread(group, false)
     sessions.push(reading.facts)
     options.onSession?.(reading)
@@ -1314,9 +1320,15 @@ function sessionSheet(facts: SessionFacts): string[] {
   return lines
 }
 
+/** A session's short id; an unlinked subagent's own path, since its id opens with the session it was read with. */
+export function sheetName(facts: SessionFacts): string {
+  const id = facts.sessionId ?? facts.traceId
+  return facts.unlinked ? id.split('/subagents/').at(-1)! : id.slice(0, 8)
+}
+
 /** `99d75d4b claude-code · agent-dev-container (feat/x) · 10-15 09:12→12:40 UTC · active 3.1 h`. */
 function sheetHeader(facts: SessionFacts): string {
-  const parts = [`${(facts.sessionId ?? facts.traceId).slice(0, 8)} ${facts.harness ?? 'unknown harness'}`]
+  const parts = [`${sheetName(facts)} ${facts.harness ?? 'unknown harness'}`]
   const repo = facts.repo.value
   const place = repo
     ? `${repo.repository.split('/').at(-1)}${repo.branch ? ` (${repo.branch})` : ''}`
@@ -1333,6 +1345,9 @@ function sheetHeader(facts: SessionFacts): string {
   if (facts.parentSessionId) {
     const relation = facts.measurements.relationship.role === 'operator' ? 'fork of' : 'child of'
     parts.push(`${relation} ${facts.parentSessionId.slice(0, 8)}`)
+  }
+  if (facts.unlinked) {
+    parts.push(`unlinked subagent${facts.unlinked.sessionId ? ` in ${facts.unlinked.sessionId.slice(0, 8)}` : ''}, counted in no other row: ${facts.unlinked.reason}`)
   }
   return parts.join(' · ')
 }
@@ -1674,6 +1689,7 @@ interface CompactPullRequests {
 interface CompactFacts {
   session_id: string | null
   trace_id: string
+  unlinked?: SessionFacts['unlinked']
   cwd: unknown
   agent: unknown
   spans: number
@@ -1726,6 +1742,7 @@ function compactFacts(facts: SessionFacts): CompactFacts {
   return {
     session_id: facts.sessionId,
     trace_id: facts.traceId,
+    ...(facts.unlinked ? { unlinked: facts.unlinked } : {}),
     cwd: factJson(facts.cwd),
     agent: factJson(facts.agent),
     spans: facts.spanCount,

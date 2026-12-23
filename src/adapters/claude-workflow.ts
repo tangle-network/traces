@@ -1,4 +1,6 @@
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import type { OtlpSpan } from '../otlp.js'
+import type { UnlinkedSubagent } from './provenance.js'
 
 export class ClaudeTaskScopeError extends Error {
   constructor(message: string) {
@@ -161,90 +163,84 @@ export function workflowRunIdForSubagent(subDir: string, file: string): string |
   return parts[1]
 }
 
-export function bindWorkflowSubagent(
-  file: string,
-  runId: string,
-  transcriptDir: string,
-  bindings: ReadonlyMap<string, readonly WorkflowRunBinding[]>,
-  sourceTranscriptDir: string = transcriptDir,
-): readonly WorkflowRunBinding[] {
-  const runBindings = bindings.get(runId)
-  if (!runBindings || runBindings.length === 0) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow subagent ${file}: parent result has no run ${runId}`,
-    )
-  }
-  const expectedDir = resolve(transcriptDir)
-  if (resolve(dirname(file)) !== expectedDir) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow run ${runId}: transcript directory does not match ${expectedDir}`,
-    )
-  }
-  const localBindings = runBindings.filter(
-    (binding) => resolve(binding.transcriptDir) === resolve(sourceTranscriptDir),
-  )
-  if (localBindings.length === 0) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow run ${runId}: transcript directory does not match ${expectedDir}`,
-    )
-  }
-  return localBindings
-}
+/** Why no Workflow call is a subagent's parent. */
+export type UnlinkedWorkflowSubagent = Omit<UnlinkedSubagent, 'agentPath'>
+
+export type WorkflowSubagentLink =
+  | { readonly binding: WorkflowRunBinding; readonly confidence: 'correlated' | 'heuristic' }
+  | { readonly unlinked: UnlinkedWorkflowSubagent }
 
 /**
- * The Workflow call a subagent transcript belongs to, and how it was chosen.
+ * The Workflow call a subagent transcript belongs to and how it was chosen, or
+ * why none is known. A child no call can claim is reported, never guessed at
+ * and never a reason to refuse the session around it.
  *
  * `correlated` when an id both sides recorded decides it: the child's own
  * tool-use id, or a run id only one call returned. A resumed Workflow returns
  * the same run id from several calls; a child that names no tool-use id then
  * goes to the latest call that started before it, which is `heuristic`.
  */
-export function selectWorkflowBinding(
-  file: string,
-  bindings: readonly WorkflowRunBinding[],
-  childStartedAt: string,
-  explicitToolUseId?: string,
-): { binding: WorkflowRunBinding; confidence: 'correlated' | 'heuristic' } {
-  const childStartedMs = Date.parse(childStartedAt)
-  if (!Number.isFinite(childStartedMs)) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow subagent ${file}: child start time is invalid`,
-    )
-  }
-  const matching = explicitToolUseId
-    ? bindings.filter((binding) => binding.toolUseId === explicitToolUseId)
-    : bindings
-  if (explicitToolUseId && matching.length === 0) {
-    throw new ClaudeTaskScopeError(
-      `Claude Workflow subagent ${file} names tool ${explicitToolUseId}, but the run belongs to another Workflow call`,
-    )
-  }
-  const eligible = matching.filter((binding) => {
-    const startedMs = Date.parse(binding.startedAt)
-    if (!Number.isFinite(startedMs)) {
-      throw new ClaudeTaskScopeError(
-        `Cannot link Claude Workflow subagent ${file}: parent call time is invalid`,
-      )
-    }
-    return startedMs <= childStartedMs
-  })
-  if (eligible.length === 0) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow subagent ${file}: it starts before its parent call`,
-    )
-  }
-  let latestMs = Number.NEGATIVE_INFINITY
-  for (const binding of eligible) {
-    latestMs = Math.max(latestMs, Date.parse(binding.startedAt))
-  }
+export function linkWorkflowSubagent(
+  child: {
+    readonly file: string
+    readonly runId: string
+    readonly transcriptDir: string
+    /** The parent's recorded path, when the native subtree was copied. */
+    readonly sourceTranscriptDir?: string
+    /** {@link workflowSubagentStartedAt}; absent when no record says. */
+    readonly startedAt: string | undefined
+    readonly toolUseId?: string
+  },
+  bindings: ReadonlyMap<string, readonly WorkflowRunBinding[]>,
+): WorkflowSubagentLink {
+  const { runId, toolUseId } = child
+  const notFound = (detail: string): WorkflowSubagentLink => ({ unlinked: { reason: 'not-found', detail } })
+  const returned = bindings.get(runId) ?? []
+  if (returned.length === 0) return notFound(`no Workflow call of the session's own agent returned run ${runId}`)
+  const recordedDir = resolve(child.sourceTranscriptDir ?? child.transcriptDir)
+  const local = resolve(dirname(child.file)) === resolve(child.transcriptDir)
+    ? returned.filter((binding) => resolve(binding.transcriptDir) === recordedDir)
+    : []
+  if (local.length === 0) return notFound(`the Workflow call that returned run ${runId} names another transcript directory`)
+  const named = toolUseId ? local.filter((binding) => binding.toolUseId === toolUseId) : local
+  if (named.length === 0) return notFound(`it names tool call ${toolUseId}, which did not return run ${runId}`)
+  if (child.startedAt === undefined) return notFound('no record of its own says when it started')
+  const startedMs = Date.parse(child.startedAt)
+  const eligible = named.filter((binding) => Date.parse(binding.startedAt) <= startedMs)
+  if (eligible.length === 0) return notFound(`it starts before the Workflow call that returned run ${runId}`)
+  const latestMs = Math.max(...eligible.map((binding) => Date.parse(binding.startedAt)))
   const latest = eligible.filter((binding) => Date.parse(binding.startedAt) === latestMs)
   if (latest.length !== 1) {
-    throw new ClaudeTaskScopeError(
-      `Cannot link Claude Workflow subagent ${file}: parent call is ambiguous`,
-    )
+    return { unlinked: { reason: 'ambiguous', detail: `${latest.length} Workflow calls that returned run ${runId} started at the same time` } }
   }
-  return {
-    binding: latest[0]!,
-    confidence: explicitToolUseId || bindings.length === 1 ? 'correlated' : 'heuristic',
+  return { binding: latest[0]!, confidence: toolUseId || local.length === 1 ? 'correlated' : 'heuristic' }
+}
+
+/**
+ * How Claude Code opens a Workflow subagent's transcript when it relays what
+ * the user asked: a copy of the user's message, at the time the user sent it.
+ * The agent starts at the next record, the task its Workflow script computed.
+ */
+const RELAYED_REQUEST = '[Workflow harness — user request]'
+
+/** `true` on the `user.prompt` span of a relayed user request: its time is the user's, not the agent's. */
+export const RELAYED_REQUEST_ATTR = 'traces.claude.relayed_user_request'
+
+export function isRelayedWorkflowRequest(prompt: string): boolean {
+  return prompt.startsWith(RELAYED_REQUEST)
+}
+
+/** A subagent's spans less the relayed user request, which happened before the agent did. */
+export function subagentsOwnSpans(spans: readonly OtlpSpan[]): readonly OtlpSpan[] {
+  return spans.filter((span) => span.attributes[RELAYED_REQUEST_ATTR] !== true)
+}
+
+/** When a subagent started: the earliest of its own records that states a time. A record with none reads as the epoch. */
+export function workflowSubagentStartedAt(spans: readonly OtlpSpan[]): string | undefined {
+  let earliest: string | undefined
+  for (const { start_time } of subagentsOwnSpans(spans)) {
+    const at = Date.parse(start_time)
+    if (at > 0 && (earliest === undefined || at < Date.parse(earliest))) earliest = start_time
   }
+  return earliest
 }
