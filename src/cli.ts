@@ -881,7 +881,25 @@ async function writeTurnFacts(args: CliArgs, host: string, window?: SessionFacts
   const result = await turnFactsJsonl(sources(), host, window, !args.noContent)
   unread.push(...result.unread)
   if (named > 0 && result.unread.length > 0) throw new RefError(`no records could be read: ${result.unread.map((entry) => entry.sessionId).join(', ')}`, 'unreadable')
+  // A named ref whose files hold no readable record at all would print nothing
+  // and exit 0, which reads as a run with no traces; name what was looked for,
+  // and where, instead.
+  if (named > 0 && result.sessions === 0 && result.turns === 0) {
+    const where = [
+      ...(args.selection?.sessions ?? []).map((session) => session.ref.path),
+      ...(args.selection?.spans ?? []).map((span) => span.path),
+      ...(args.selection?.home !== undefined ? [args.selection.home] : []),
+    ]
+    const why = unread.length > 0 ? `: ${unread.map((entry) => entry.reason).join('; ')}` : ': the selected files hold no readable span or session record'
+    throw new RefError(
+      `no records could be read from ${args.refs.join(', ')}` + (where.length > 0 ? ` under ${where.join(', ')}` : '') + why,
+      'unreadable',
+    )
+  }
   warnUnread(args, unread)
+  // A session that was read but held no typed turn prints no row; say so on
+  // stderr, so an empty stdout is not mistaken for a failed read.
+  if (named > 0 && args.out === undefined && result.text === '') warnEmptyRead(args, result.turns, result.sessions, 'typed turn')
   await writeOutput(args, result.text, `turns → ${args.out}  (${result.turns} typed turn(s) in ${result.sessions} session(s), $0, no model call)`)
 }
 
@@ -892,6 +910,17 @@ function factsWindow(args: CliArgs): SessionFactsWindow | undefined {
     ...(args.since !== undefined ? { since: new Date(parseSince(args.since)).toISOString() } : {}),
     ...(args.until !== undefined ? { until: new Date(parseTimeBound(args.until, '--until')).toISOString() } : {}),
   }
+}
+
+/**
+ * One stderr line for a named ref that was read but printed no rows, so an
+ * empty stdout is not mistaken for a failed read. The exit code and stdout
+ * stay as they are; `filter` names the `--match` pattern when there is one.
+ */
+function warnEmptyRead(args: CliArgs, rows: number, sessions: number, noun: string, filter?: string, plural = `${noun}s`): void {
+  const count = (n: number, word: string, many: string): string => `${n} ${n === 1 ? word : many}`
+  const matching = filter === undefined ? '' : ` for /${filter}/`
+  process.stderr.write(`${count(rows, noun, plural)}${matching} in ${count(sessions, 'session', 'sessions')} read from ${args.refs.join(', ')}\n`)
 }
 
 /** `rendered` to `--out` with a one-line summary on stdout, or to stdout. */
@@ -911,8 +940,12 @@ async function writeMatches(
   found: { readonly generatedAt: string; readonly sessions: number; readonly selection: unknown; readonly matches: SourcedMatch[] },
 ): Promise<void> {
   const matches = [...found.matches].sort((left, right) => Date.parse(left.at) - Date.parse(right.at))
+  const named = (args.selection?.sessions.length ?? 0) + (args.selection?.spans.length ?? 0)
   if (args.count) {
     const counted = renderMatchCounts(args.match!, found.sessions, matches, format)
+    // A named ref the filter matched nothing in prints no row; say so on
+    // stderr, so an empty stdout is not mistaken for a failed read.
+    if (named > 0 && args.out === undefined && counted.rendered === '') warnEmptyRead(args, matches.length, found.sessions, 'match', args.match!, 'matches')
     return writeOutput(args, counted.rendered, `match counts → ${args.out}  (${counted.groups} group(s), ${matches.length} match(es) in ${found.sessions} session(s), $0, no model call)`)
   }
   const document = {
@@ -929,6 +962,8 @@ async function writeMatches(
     : format === 'jsonl'
       ? matches.map((match) => `${JSON.stringify(match)}\n`).join('')
       : renderMatches(args.match!, found.sessions, matches)
+  // Same as above: a named ref with no hit prints no row, so name what was read.
+  if (named > 0 && args.out === undefined && rendered === '') warnEmptyRead(args, matches.length, found.sessions, 'match', args.match!, 'matches')
   await writeOutput(args, rendered, `matches → ${args.out}  (${matches.length} in ${found.sessions} session(s), $0, no model call)`)
 }
 
