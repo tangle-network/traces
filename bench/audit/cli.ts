@@ -29,8 +29,8 @@
  * session of about 50,000 spans under `--work`, answers its four questions,
  * writes the answers file and prints the arm's score.
  *
- * `outputs` writes the digest of every output the traces arm can read on the
- * corpus (`equivalence.ts`), for the U11 output-equivalence exemption.
+ * `outputs` writes a digest of every output an agent using traces can read on the
+ * corpus (`outputs.ts`), which `pnpm check:release` compares with the last release's.
  */
 
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -39,7 +39,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ARMS, type ArmName, runArm, runLargeArm } from './arms.js'
 import { loadCitationIndex } from './citations.js'
-import { armOutputs } from './equivalence.js'
+import { armOutputs } from './outputs.js'
 import { generateBench, writeFixtures, type GeneratedBench } from './fixtures.js'
 import { generateLarge, LARGE_QUESTIONS, LARGE_TOOL_CALLS, scoreLarge, writeLarge } from './large.js'
 import { promptRows } from './questions.js'
@@ -240,7 +240,7 @@ async function main(argv: readonly string[]): Promise<number> {
     if (!work || !json) throw new Error('outputs needs --work <dir> and --json <file>')
     const root = join(resolve(work), 'fixtures')
     await writeArmInputs(root, bench)
-    const result = await armOutputs({
+    const outputs = await armOutputs({
       cli: resolve(flags.get('traces') ?? DIST_CLI),
       skills: resolve(flags.get('skills') ?? SKILLS),
       root,
@@ -248,8 +248,8 @@ async function main(argv: readonly string[]): Promise<number> {
       work: resolve(work),
       raw: flags.has('raw') ? resolve(flags.get('raw')!) : undefined,
     })
-    await writeOut(json, `${JSON.stringify(result, null, 2)}\n`)
-    console.log(`${Object.keys(result.outputs).length} traces-arm outputs, digest ${result.digest}`)
+    await writeOut(json, `${JSON.stringify(outputs, null, 2)}\n`)
+    console.log(`${Object.keys(outputs).length} outputs`)
     return 0
   }
 

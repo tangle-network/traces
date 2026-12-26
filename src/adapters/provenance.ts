@@ -84,6 +84,13 @@ export interface UnlinkedSubagent {
   readonly detail: string
 }
 
+/**
+ * Every change of the setup a Claude Code session's agent ran with, as a JSON
+ * list of `AgentSetupChange` in record order, stamped on the root span. Digests
+ * and names only.
+ */
+export const SETUP_CHANGES_ATTR = 'traces.claude.setup_changes'
+
 /** Count of subagent spans in the batch, stamped on the root span. */
 export const SUBAGENT_SPAN_COUNT_ATTR = 'traces.session.subagent_span_count'
 
@@ -119,4 +126,10 @@ export function isSubagentSpan(attributes: Readonly<Record<string, unknown>>): b
 /** A call recorded for the acting session, excluding derived lifecycle and inherited fork records. */
 export function isRecordedToolCall(span: OtlpSpan): boolean {
   return !isSynthesizedSpan(span.attributes) && !isInheritedSpan(span.attributes) && resolveSpanKind(span) === 'TOOL'
+}
+
+/** A recorded call whose harness never supplied a terminal result. A point timestamp alone cannot establish that. */
+export function hasUnresolvedTool(span: OtlpSpan): boolean {
+  const status = span.attributes['tangle.tool.status']
+  return isRecordedToolCall(span) && (status === 'pending' || status === 'running' || status === 'interrupted')
 }
