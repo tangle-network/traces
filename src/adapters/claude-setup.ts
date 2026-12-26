@@ -1,0 +1,102 @@
+/**
+ * What a Claude Code transcript records about the setup its agent ran with, and
+ * when it changed: the instruction files the harness loaded, the effort of each
+ * reply, and the text of each skill it opened. The texts are hashed here; only
+ * digests and names leave this file.
+ */
+import { createHash } from 'node:crypto'
+import { basename } from 'node:path'
+import type { AgentSetupChange, OpenedSkill } from '../session-identity.js'
+import { readJsonl } from '../jsonl.js'
+import type { OtlpSpan } from '../otlp.js'
+import { SETUP_CHANGES_ATTR } from './provenance.js'
+
+interface SetupRow {
+  type?: string
+  timestamp?: unknown
+  isMeta?: unknown
+  effort?: unknown
+  /** On the record that carries a skill's text: the Skill call that opened it. */
+  sourceToolUseID?: unknown
+  attachment?: { type?: unknown; files?: unknown }
+  message?: { content?: unknown }
+}
+
+const WANTED = ['"type":"instructions"', '"type":"assistant"', '"isMeta":true'].map((needle) => Buffer.from(needle))
+const SKILL_DIRECTORY = /^Base directory for this skill: ([^\n]*)\n/u
+/** The record before the text of a skill the harness opened on its own, with no Skill call and often no directory line. */
+const SKILL_ANNOUNCED = /<command-name>\/?([^<\s]+)<\/command-name>\s*<skill-format>true/u
+
+/**
+ * A digest that names its recipe, so digests of two recipes never compare equal.
+ * A bare `sha256:` instruction digest is the retired SessionStart hook's: it left
+ * out every imported file outside CLAUDE.md's own directory.
+ */
+function digest(recipe: 'instructions-v2' | 'skill-text-v1', text: string): string {
+  return `${recipe}:sha256:${createHash('sha256').update(text).digest('hex')}`
+}
+
+const records = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object') : []
+
+/**
+ * The person's own instruction files, imports included, in the order they were
+ * loaded. Project files and memory are left out: the commit versions the first,
+ * and the second changes with nearly every session. Paths are cut to file
+ * names, so one version has one digest on every machine.
+ */
+function profileDigest(files: unknown): string | undefined {
+  const own = records(files).filter((file) => file.type === 'User' && typeof file.path === 'string' && typeof file.content === 'string')
+  if (own.length === 0) return undefined
+  return digest('instructions-v2', own.map((file) => `== ${basename(file.path as string)}\n${(file.content as string).trim()}\n`).join(''))
+}
+
+/** The skill a record's text is, less the directory line, which names this machine, and the arguments of the call. */
+function openedSkill(text: string, named: string | undefined): OpenedSkill | undefined {
+  const directory = SKILL_DIRECTORY.exec(text)
+  const name = named ?? (directory ? basename(directory[1]!.trim()) : '')
+  if (!name) return undefined
+  const body = text.slice(directory?.[0].length ?? 0).split('\n\nARGUMENTS: ', 1)[0]!.trim()
+  return { name, digest: digest('skill-text-v1', body) }
+}
+
+async function readSetupChanges(path: string, signal?: AbortSignal): Promise<AgentSetupChange[]> {
+  const changes: AgentSetupChange[] = []
+  const skillByCall = new Map<unknown, string>()
+  let profile: string | undefined
+  let effort: string | undefined
+  let announced: string | undefined
+  // The session's own read of this file reports its unreadable rows.
+  const rows = readJsonl<SetupRow>(path, {
+    mode: 'recover', onCorruption: () => {}, signal, only: (row) => WANTED.some((needle) => row.includes(needle)),
+  })
+  for await (const row of rows) {
+    const at = row.timestamp
+    if (typeof at !== 'string') continue
+    const blocks = records(row.message?.content)
+    if (row.type === 'attachment' && row.attachment?.type === 'instructions') {
+      const loaded = profileDigest(row.attachment.files)
+      if (loaded && loaded !== profile) changes.push({ at, profileDigest: profile = loaded })
+    } else if (row.type === 'assistant') {
+      if (typeof row.effort === 'string' && row.effort !== effort) changes.push({ at, effort: effort = row.effort })
+      for (const { name, id, input } of blocks) {
+        const skill = name === 'Skill' ? (input as { skill?: unknown } | null)?.skill : undefined
+        if (typeof skill === 'string') skillByCall.set(id, skill.replace(/^\//u, ''))
+      }
+    } else if (row.type === 'user' && row.isMeta === true) {
+      const text = blocks.find((block) => typeof block.text === 'string')?.text ?? row.message?.content
+      if (typeof text !== 'string') continue
+      const skill = openedSkill(text, skillByCall.get(row.sourceToolUseID) ?? announced)
+      announced = SKILL_ANNOUNCED.exec(text)?.[1]
+      if (skill && !announced) changes.push({ at, skill })
+    }
+  }
+  return changes
+}
+
+/** Stamp {@link SETUP_CHANGES_ATTR} on the root of the session at `path`; a transcript that records no setup gets none. */
+export async function stampSetupChanges(path: string, spans: readonly OtlpSpan[], signal?: AbortSignal): Promise<void> {
+  const root = spans.find((span) => span.parent_span_id === null)
+  const changes = root ? await readSetupChanges(path, signal) : []
+  if (changes.length > 0) root!.attributes[SETUP_CHANGES_ATTR] = JSON.stringify(changes)
+}

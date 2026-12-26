@@ -83,7 +83,8 @@ function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
-function modelOf(span: OtlpSpan): string | null {
+/** The model a span names, or null. */
+export function modelOf(span: OtlpSpan): string | null {
   for (const key of LLM_MODEL_ATTR_KEYS) {
     const value = span.attributes[key]
     if (typeof value === 'string' && value.length > 0) return value
