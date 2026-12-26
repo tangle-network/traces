@@ -30,6 +30,7 @@ import { type FirstFailure, ingestSpans, rankFirstFailure } from '@tangle-networ
 import { ACTOR_ATTR, capText } from './adapters/conversation.js'
 import { FACT_TEXT_CAP, rawContent, typedTurnsOf, isOwnAgentMessage, type SessionTurnFact, type TurnSignal, type TurnFoldState, type ExcludedTurn, stringAttr } from './session-turns.js'
 import {
+  SETUP_CHANGES_ATTR,
   SUBAGENT_SPAWN_ATTR,
   SUBAGENT_SPAWN_TASK_ATTR,
   SUBAGENT_TASK_ATTR,
@@ -42,15 +43,18 @@ import { ATTR, isRecordSpan, isRuntimeJournalNode, SESSION_CWD_ATTR, sourceChann
 import { windowBounds, insideWindow, hasWorkInWindow, selectionRules, type WindowBounds } from './session-window.js'
 import { factScopes, groupByTrace, selectSourceSpans, unreadTraceGroup, type TraceGroup } from './session-scopes.js'
 import { buildSpanRunTree } from './run-span-tree.js'
-import { childModelBySpawn, foldSubagentTokens, needsPrice, routerPrices, sessionCost, type SessionCost, type SessionTokens } from './execution.js'
+import { childModelBySpawn, foldSubagentTokens, modelCallContextTokens, modelOf, needsPrice, routerPrices, sessionCost, type SessionCost, type SessionTokens } from './execution.js'
 import type { OtlpSpan } from './otlp.js'
 import { readPullRequests, type PullRequestFacts } from './pull-request-facts.js'
 import {
   AGENT_IDENTITY_KEYS,
+  agentTurnsOf,
   identityFieldsOf,
   mergeAgentIdentity,
+  sessionIdentityOf,
   type AgentIdentityFact,
   type AgentIdentityLookup,
+  type AgentSetupChange,
 } from './session-identity.js'
 import { commandTextFromInput, isCodeModeScript, simpleCommands } from './shell-commands.js'
 export type { AgentIdentityFact, AgentIdentityLookup, AgentIdentitySource, AgentIdentitySourceName } from './session-identity.js'
@@ -933,7 +937,7 @@ function readSession(
     ? { status: 'unknown', traceId, unsetCount: 0, reason: "no span of this session's own records" }
     : rankFirstFailure(ingestSpans(executed, { contentIncluded: true }).spans)
   const failedSpan = firstFailure.status === 'found' ? executed.find((span) => span.span_id === firstFailure.spanId) : undefined
-  const agent = agentFact(spans, sessionId, harness, options.agentIdentity)
+  const agent = agentFact(spans, executed, turnFacts.turns, sessionId, harness, options.agentIdentity)
 
   const facts: SessionFacts = {
     schemaVersion: 1,
@@ -1055,11 +1059,14 @@ function readSession(
 
 /**
  * Who acted in one session: each identity key from the root span, else from
- * the sources `lookup` names, in that order. A supervised run has one identity
- * per node, so only the root span speaks for the session.
+ * the sources `lookup` names, in that order, else from the setup the transcript
+ * records, which also says who acted in each turn. A supervised run has one
+ * identity per node, so only the root span speaks for the session.
  */
 function agentFact(
   spans: readonly OtlpSpan[],
+  executed: readonly OtlpSpan[],
+  typedTurns: readonly SessionTurnFact[],
   sessionId: string | null,
   harness: string | null,
   lookup: AgentIdentityLookup | undefined,
@@ -1067,9 +1074,25 @@ function agentFact(
   const root = spans.find((span) => span.parent_span_id === null)
   const fromSpans = root ? identityFieldsOf(root.attributes) : {}
   const outside = sessionId !== null && lookup ? lookup({ sessionId, harness }) : undefined
-  const value = mergeAgentIdentity([{ source: 'spans', fields: fromSpans }, ...(outside?.sources ?? [])])
+  const recorded = root && stringAttr(root, SETUP_CHANGES_ATTR)
+  const turns = recorded
+    ? agentTurnsOf(
+        executed.filter((span) => modelCallContextTokens(span) !== null).map((span) => ({ at: span.start_time, model: modelOf(span) })),
+        typedTurns,
+        JSON.parse(recorded) as AgentSetupChange[],
+      )
+    : []
+  const transcript = turns.length > 0 ? sessionIdentityOf(turns) : undefined
+  const value = mergeAgentIdentity([
+    { source: 'spans', fields: fromSpans }, ...(outside?.sources ?? []), ...(transcript ? [transcript.source] : []),
+  ])
   if (value !== null) {
-    return { value, spanIds: root && Object.keys(fromSpans).length > 0 ? [root.span_id] : [], unavailable: null }
+    return {
+      value: transcript ? { ...value, turns } : value,
+      spanIds: root && (transcript || Object.keys(fromSpans).length > 0) ? [root.span_id] : [],
+      unavailable: null,
+      ...(transcript?.changed.length ? { partial: `${transcript.changed.join(' and ')} changed during the session; turns says who acted when` } : {}),
+    }
   }
   return {
     value: null,
@@ -1571,11 +1594,13 @@ function tokenCount(value: number): string {
   return String(value)
 }
 
-/** The `who:` line: profile and digest, model, directive variant. */
+/** The `who:` line: profile and digest, model, directive variant; of a field that changed, how many versions or which models. */
 function renderAgent(agent: AgentIdentityFact): string {
-  const digest = agent.profileDigest?.replace(/^(sha256:)?([0-9a-f]{4})[0-9a-f]+([0-9a-f]{4})$/u, (_, prefix: string | undefined, head: string, tail: string) => `${prefix ?? ''}${head}…${tail}`)
-  const profile = [agent.profileName, digest].filter(Boolean).join(' ')
-  return `${[profile, agent.model, agent.directiveVariant].filter(Boolean).join(' · ')} (from ${agent.source})`
+  const digest = agent.profileDigest?.replace(/^(.*:)?([0-9a-f]{4})[0-9a-f]+([0-9a-f]{4})$/u, (_, prefix: string | undefined, head: string, tail: string) => `${prefix ?? ''}${head}…${tail}`)
+  const seen = (key: 'model' | 'profileDigest'): string[] => [...new Set((agent.turns ?? []).flatMap((entry) => entry[key] ?? []))]
+  const versions = seen('profileDigest').length
+  const profile = [agent.profileName, digest ?? (versions > 0 ? plural(versions, 'instruction version') : undefined)].filter(Boolean).join(' ')
+  return `${[profile, agent.model ?? seen('model').join(', '), agent.directiveVariant].filter(Boolean).join(' · ')} (from ${agent.source})`
 }
 
 export function renderFirstFailure(failure: SessionFirstFailure): string {
@@ -1628,6 +1653,10 @@ export function renderSessionFactsContext(
       }
     }],
     ['tool_call_span_ids', (facts) => { facts.tool_calls.span_ids = [] }],
+    ['agent_turns', (facts) => {
+      const { turns: _dropped, ...agent } = facts.agent.value ?? {}
+      if (facts.agent.value) facts.agent = { ...facts.agent, value: agent }
+    }],
     ['measurements', (facts) => { delete facts.measurements }],
     ['tool_calls_by_name', (facts) => { delete facts.tool_calls_by_name }],
     ['excluded_turn_span_ids', (facts) => {
@@ -1691,7 +1720,7 @@ interface CompactFacts {
   trace_id: string
   unlinked?: SessionFacts['unlinked']
   cwd: unknown
-  agent: unknown
+  agent: { readonly value: { readonly turns?: unknown } | null }
   spans: number
   tool_calls: {
     count: number | null
@@ -1744,7 +1773,7 @@ function compactFacts(facts: SessionFacts): CompactFacts {
     trace_id: facts.traceId,
     ...(facts.unlinked ? { unlinked: facts.unlinked } : {}),
     cwd: factJson(facts.cwd),
-    agent: factJson(facts.agent),
+    agent: factJson(facts.agent) as CompactFacts['agent'],
     spans: facts.spanCount,
     tool_calls: {
       count: facts.toolCalls.value,
