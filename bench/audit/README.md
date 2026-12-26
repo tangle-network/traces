@@ -249,10 +249,11 @@ runs the facts arm on one.
 - The release notes carry the facts arm's canonical score on a line of its own, `Facts X/N at $0`.
 - When outputs differ, the check prints their names. The release notes list each one, in backticks as
   printed, on a line with the pull request that caused it, for example
-  ``- `traces --help`, `traces facts --help`: #336``. The number must be one merged since the previous
-  tag. The check cannot tell whether it is the right one; the release's reviewer reads that. To see
-  what changed in an output, run `pnpm bench:audit outputs --work <dir> --json <file> --raw <dir>` with
-  `--traces` and `--skills` from each build.
+  ``- #123: `traces facts --help`, `traces list --help` ``. The number must be one merged since the
+  previous tag. The check cannot tell whether it is the right one; the release's reviewer reads that.
+  To see what changed in an output, run
+  `pnpm bench:audit outputs --work <dir> --json <file> --raw <dir>` with `--traces` and `--skills`
+  from each build.
 - No release check runs a model. Whether an agent answers better with traces than with raw files is
   measured only when someone runs the model arms by hand.
 

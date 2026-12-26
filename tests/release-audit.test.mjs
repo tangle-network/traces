@@ -1,9 +1,9 @@
 /**
  * The release rule (U11) on real builds: the newest release tag of this repository against
- * one commit on it that rewords the `facts` command's job line, which `traces --help` and
- * `traces facts --help` print. Exactly those two outputs differ, so every other output is
- * identical between the two builds, and the notes pass only when they list both with the
- * pull request that merged the change.
+ * one commit on it that rewords the `facts` command's job line, which only
+ * `traces facts --help` prints. Exactly that output differs, so every other output is
+ * identical between the two builds, and the notes pass only when they list each difference
+ * with the pull request that merged the change.
  *
  *   beelink-gate auto <traces> <sha> -- bash -c 'pnpm build && pnpm exec vitest run tests/release-audit.test.mjs'
  */
@@ -43,19 +43,21 @@ it('names the outputs a release changes and requires the merged pull request beh
       chmodSync(join(clone, '.git'), 0o755)
     }
     expect(git(clone, 'rev-parse', '--is-shallow-repository').trim()).toBe('true')
-    expect(changes).toMatchObject({ base, differ: ['traces --help', 'traces facts --help'], merged: ['7'] })
+    expect(changes).toMatchObject({ base, differ: ['traces facts --help'], merged: ['7'] })
     expect(changes.compared).toBeGreaterThan(40)
 
     const facts = 'Facts 1/2 at $0'
-    const check = (...lines) => () => checkNotes(lines.join('\n'), facts, changes)
-    expect(check(facts)).toThrow('- `traces --help`\n- `traces facts --help`')
-    expect(check(facts, '- `traces --help`, `traces facts --help`')).toThrow('merged since')
-    expect(check(facts, '- `traces --help`, `traces facts --help`: #8')).toThrow(`(merged since ${base}: #7)`)
-    expect(check(facts, '- `traces --help`: #7')).toThrow(/:\n- `traces facts --help`$/u)
-    expect(check('- `traces --help`, `traces facts --help`: #7')).toThrow(facts)
-    expect(check(facts, '- `traces --help`, `traces facts --help`: #7')())
-      .toBe(`${facts}\n2 of ${changes.compared} outputs differ from ${base}, each listed in the notes:\n- \`traces --help\`\n- \`traces facts --help\``)
-    expect(checkNotes(facts, facts, { ...changes, differ: [] })).toBe(`${facts}\n0 of ${changes.compared} outputs differ from ${base}`)
+    const check = (differ, ...lines) => () => checkNotes(lines.join('\n'), facts, { ...changes, differ })
+    const one = changes.differ
+    const two = [...one, 'traces list --help']
+    expect(check(one, facts)).toThrow(/:\n- `traces facts --help`$/u)
+    expect(check(one, facts, '- `traces facts --help`')).toThrow(`(merged since ${base}: #7)`)
+    expect(check(one, facts, '- `traces facts --help`: #8')).toThrow(`(merged since ${base}: #7)`)
+    expect(check(two, facts, '- `traces facts --help`: #7')).toThrow(/:\n- `traces list --help`$/u)
+    expect(check(one, '- `traces facts --help`: #7')).toThrow(facts)
+    expect(check(two, facts, '- #7: `traces facts --help`, `traces list --help`')())
+      .toBe(`${facts}\n2 of ${changes.compared} outputs differ from ${base}, each listed in the notes:\n- \`traces facts --help\`\n- \`traces list --help\``)
+    expect(check([], facts)()).toBe(`${facts}\n0 of ${changes.compared} outputs differ from ${base}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
