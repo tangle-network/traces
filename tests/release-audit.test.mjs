@@ -1,8 +1,8 @@
 /**
  * The release rule (U11) through `checkReleaseAudit`, on real builds of a history made on the
- * newest release tag of this repository. The release branch is one that took in a merged pull
- * request by merging main. That pull request rewords the `facts` command's job line, which only
- * `traces facts --help` prints, so every other output is identical between the two builds.
+ * newest release tag of this repository. The release branch takes in a merged pull request by
+ * merging main, and has a commit of its own that no pull request merged. Each rewords one command's
+ * job line, which only that command's `--help` prints, so every other output is identical.
  *
  *   beelink-gate auto <traces> <sha> -- bash -c 'pnpm build && pnpm exec vitest run tests/release-audit.test.mjs'
  */
@@ -46,6 +46,14 @@ function releaseBranch(name, base, ...notes) {
   git('commit', '-q', '-m', `Release ${VERSION}`)
 }
 
+function reword(from, to, message) {
+  const path = join(origin, 'src/commands.ts')
+  const source = readFileSync(path, 'utf8')
+  if (!source.includes(from)) throw new Error(`"${from}" is not in ${newest}'s src/commands.ts; pick another output edit`)
+  writeFileSync(path, source.replace(from, to))
+  git('commit', '-q', '-a', '-m', message)
+}
+
 /** What the check says of a branch, from a gate's checkout: one commit deep, no tags, a read-only .git. */
 function verdict(branch) {
   const clone = join(dir, branch)
@@ -87,26 +95,24 @@ it('compares with the last vX.Y.Z tag and takes only pull requests merged to mai
   // The last release also answered a question that is no longer asked.
   previousRelease('v98.0.0', score => ({ ...score, canonical: { ...score.canonical, correct: correct + 1 }, correct: [...score.correct, 'op.retired'] }))
   git('checkout', '-q', '-B', 'main')
-  // The notes name an issue, which a commit inside the pull request ends in, and another repository's #7.
-  releaseBranch('release', 'v98.0.0', facts, '- #303, example/other#7: `traces facts --help`')
+  // The notes name an issue, which a commit inside the pull request ends in, another repository's #7,
+  // and the number that the release branch's own commit ends in.
+  releaseBranch('release', 'v98.0.0', facts, '- #303, example/other#7: `traces facts --help`', '- #304: `traces list --help`')
 
   git('checkout', '-q', '-b', 'reword', 'main')
-  const path = join(origin, 'src/commands.ts')
-  const source = readFileSync(path, 'utf8')
-  const edited = source.replace("job: 'What happened, exactly, for $0:", "job: 'What happened, precisely, for $0:")
-  if (edited === source) throw new Error(`the facts job line is not in ${newest}'s src/commands.ts; pick another output edit`)
-  writeFileSync(path, edited)
-  git('commit', '-q', '-a', '-m', 'Reword the facts help (#303)')
+  reword('What happened, exactly, for $0:', 'What happened, precisely, for $0:', 'Reword the facts help (#303)')
   git('checkout', '-q', 'main')
   git('merge', '-q', '--no-ff', '-m', 'Merge pull request #7 from example/reword', 'reword')
   git('checkout', '-q', 'release')
   git('merge', '-q', '--no-ff', '-m', "Merge branch 'main' into release", 'main')
+  reword('Find a session: one row per session', 'Find a session: one line per session', 'Reword the list help (#304)')
   // Either tag on the candidate would leave nothing to compare.
   for (const tag of ['v99.0.0-rc.1', 'v98.0.0test']) git('tag', tag)
 
   expect(verdict('release')).toBe([
     'These outputs differ from v98.0.0. Release notes must list each on a line with the merged pull request that caused it (merged since v98.0.0: #7):',
     '- `traces facts --help`',
+    '- `traces list --help`',
     '- `facts question op.retired, no longer asked`',
   ].join('\n'))
 }, 1_800_000)
