@@ -234,8 +234,8 @@ export function sessionIdentityLookup(home: string): AgentIdentityLookup {
     return {
       sources,
       reason:
-        `no session identity record at ${recordPath} and no entry in ${join(home, DIRECTIVES_LOG)}: ` +
-        'the session predates the SessionStart hook that writes the record, or the hook is not installed',
+        `no session identity record at ${recordPath}, no entry in ${join(home, DIRECTIVES_LOG)}, ` +
+        'and no model call or no recorded setup in the transcript',
     }
   }
 }

@@ -11,6 +11,14 @@ import { readJsonl } from '../jsonl.js'
 import type { OtlpSpan } from '../otlp.js'
 import { SETUP_CHANGES_ATTR } from './provenance.js'
 
+/** One load of the instruction files. A resumed session writes only what differs from the load before it, with `changed` set. */
+interface InstructionsLoad {
+  files?: unknown
+  changed?: unknown
+  /** Paths of the files no longer loaded. */
+  removed?: unknown
+}
+
 interface SetupRow {
   type?: string
   timestamp?: unknown
@@ -18,7 +26,7 @@ interface SetupRow {
   effort?: unknown
   /** On the record that carries a skill's text: the Skill call that opened it. */
   sourceToolUseID?: unknown
-  attachment?: { type?: unknown; files?: unknown }
+  attachment?: InstructionsLoad & { type?: unknown }
   message?: { content?: unknown }
 }
 
@@ -41,15 +49,28 @@ const records = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object') : []
 
 /**
- * The person's own instruction files, imports included, in the order they were
- * loaded. Project files and memory are left out: the commit versions the first,
- * and the second changes with nearly every session. Paths are cut to file
- * names, so one version has one digest on every machine.
+ * The person's own instruction files after a load, imports included, by path.
+ * Project files and memory are left out: the commit versions the first, and the
+ * second changes with nearly every session. Undefined when a load names only
+ * what changed and nothing was loaded before it: the rest is unknown.
  */
-function profileDigest(files: unknown): string | undefined {
-  const own = records(files).filter((file) => file.type === 'User' && typeof file.path === 'string' && typeof file.content === 'string')
-  if (own.length === 0) return undefined
-  return digest('instructions-v2', own.map((file) => `== ${basename(file.path as string)}\n${(file.content as string).trim()}\n`).join(''))
+function filesAfter(load: InstructionsLoad, before: ReadonlyMap<string, string> | undefined): ReadonlyMap<string, string> | undefined {
+  if (load.changed === true && !before) return undefined
+  const files = new Map(load.changed === true ? before : undefined)
+  if (Array.isArray(load.removed)) for (const path of load.removed) files.delete(path)
+  for (const { type, path, content } of records(load.files)) {
+    if (type === 'User' && typeof path === 'string' && typeof content === 'string') files.set(path, content)
+  }
+  return files
+}
+
+/**
+ * One version of the files has one digest on every machine: paths are cut to
+ * file names, and the files are sorted, because a load that names only what
+ * changed does not say where an added file stands.
+ */
+function profileDigest(files: ReadonlyMap<string, string>): string {
+  return digest('instructions-v2', [...files].map(([path, content]) => `== ${basename(path)}\n${content.trim()}\n`).sort().join(''))
 }
 
 /** The skill a record's text is, less the directory line, which names this machine, and the arguments of the call. */
@@ -64,6 +85,7 @@ function openedSkill(text: string, named: string | undefined): OpenedSkill | und
 async function readSetupChanges(path: string, signal?: AbortSignal): Promise<AgentSetupChange[]> {
   const changes: AgentSetupChange[] = []
   const skillByCall = new Map<unknown, string>()
+  let files: ReadonlyMap<string, string> | undefined
   let profile: string | undefined
   let effort: string | undefined
   let announced: string | undefined
@@ -76,7 +98,8 @@ async function readSetupChanges(path: string, signal?: AbortSignal): Promise<Age
     if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) continue
     const blocks = records(row.message?.content)
     if (row.type === 'attachment' && row.attachment?.type === 'instructions') {
-      const loaded = profileDigest(row.attachment.files)
+      files = filesAfter(row.attachment, files)
+      const loaded = files?.size ? profileDigest(files) : undefined
       if (loaded && loaded !== profile) changes.push({ at, profileDigest: profile = loaded })
     } else if (row.type === 'assistant') {
       if (typeof row.effort === 'string' && row.effort !== effort) changes.push({ at, effort: effort = row.effort })

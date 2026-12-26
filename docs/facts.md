@@ -62,7 +62,7 @@ A digest names its recipe, so digests of two recipes never compare equal. No tex
 
 | Digest | What it covers |
 |---|---|
-| `instructions-v2:sha256:…` | the person's own instruction files with every file they import, in load order, by file name. The project's files and the memory file are left out |
+| `instructions-v2:sha256:…` | the person's own instruction files with every file they import, sorted by file name. The project's files and the memory file are left out |
 | `skill-text-v1:sha256:…` | a skill's text as the agent received it: its `SKILL.md` without the frontmatter, the directory line and the call's arguments |
 | `sha256:…` | an identity record's own digest, which leaves out files imported from outside the directory of `CLAUDE.md` |
 

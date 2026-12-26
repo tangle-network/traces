@@ -102,14 +102,14 @@ interface Machine {
  * the second turn, which a second model answers:
  *
  *   t+00  human  "Check the parser."
- *   t+01  loads  CLAUDE.md, AGENTS.md, AGENTS.private.md (v1), the project's file, memory
+ *   t+01  loads  CLAUDE.md, AGENTS.md, AGENTS.private.md (v1), OLD.md, the project's file, memory
  *   t+03  loads  a damaged record, whose time cannot be read
  *   t+05  opus   opens the skill `verify`, whose text arrives at t+07 with the call's arguments
  *   t+08  opus   "Checked."
  *   t+10  human  "Now fix it."
  *   t+11  loads  the skill `authoring`, which the harness opens on its own
  *   t+12  fable  "On it."
- *   t+14  loads  the same files, AGENTS.private.md now v2
+ *   t+14  loads  only what changed, as a resumed session does: AGENTS.private.md v2, and OLD.md gone
  *   t+16  fable  "Fixed."
  */
 async function recordedSetup({ id, home, memory, spaced }: Machine): Promise<string> {
@@ -121,13 +121,15 @@ async function recordedSetup({ id, home, memory, spaced }: Machine): Promise<str
   const reply = (second: number, model: string, content: object[]) => row(second, 'assistant', {
     effort: 'high', message: { id: `msg-${second}`, role: 'assistant', model, content, usage: { input_tokens: 10, output_tokens: 4 } },
   })
+  const privateFile = (version: string) => ({ path: `${home}/.claude/AGENTS.private.md`, type: 'User', content: `${PRIVATE} ${version}` })
   const loads = (second: number, version: string) => row(second, 'attachment', {
     attachment: {
       type: 'instructions',
       files: [
         { path: `${home}/.claude/CLAUDE.md`, type: 'User', content: '# Claude' },
         { path: `${home}/dotfiles/AGENTS.md`, type: 'User', content: '# Shared' },
-        { path: `${home}/.claude/AGENTS.private.md`, type: 'User', content: `${PRIVATE} ${version}` },
+        privateFile(version),
+        { path: `${home}/dotfiles/OLD.md`, type: 'User', content: '# Old' },
         { path: `${fx.cwd}/CLAUDE.md`, type: 'Project', content: '# App' },
         { path: `${home}/.claude/projects/app/memory/MEMORY.md`, type: 'AutoMem', content: memory },
       ],
@@ -145,7 +147,9 @@ async function recordedSetup({ id, home, memory, spaced }: Machine): Promise<str
     user(11, '<command-message>authoring</command-message>\n<command-name>authoring</command-name>\n<skill-format>true</skill-format>', { isMeta: true }),
     user(11, [{ type: 'text', text: '# Authoring' }], { isMeta: true }),
     reply(12, 'claude-fable-5-2', [{ type: 'text', text: 'On it.' }]),
-    loads(14, 'v2'),
+    row(14, 'attachment', {
+      attachment: { type: 'instructions', changed: true, reason: 'session_start', files: [privateFile('v2')], removed: [`${home}/dotfiles/OLD.md`] },
+    }),
     reply(16, 'claude-fable-5-2', [{ type: 'text', text: 'Fixed.' }]),
   ]
   const path = join(fx.home, '.claude', 'projects', 'recorded-setup', `${id}.jsonl`)
@@ -156,8 +160,9 @@ async function recordedSetup({ id, home, memory, spaced }: Machine): Promise<str
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-const instructions = (version: string): string =>
-  `instructions-v2:sha256:${sha256(`== CLAUDE.md\n# Claude\n== AGENTS.md\n# Shared\n== AGENTS.private.md\n${PRIVATE} ${version}\n`)}`
+/** The digest of every file then loaded: v2's load names only the private file, and removes OLD.md. */
+const instructions = (version: 'v1' | 'v2'): string =>
+  `instructions-v2:sha256:${sha256(`== AGENTS.md\n# Shared\n== AGENTS.private.md\n${PRIVATE} ${version}\n== CLAUDE.md\n# Claude\n${version === 'v1' ? '== OLD.md\n# Old\n' : ''}`)}`
 const VERIFY = { name: 'verify', digest: `skill-text-v1:sha256:${sha256('# Verify\n\nRun it.')}` }
 /** An answer's entries without their turn ids, which differ between sessions and between readers. */
 const setups = (agent: AgentFact): object[] =>
