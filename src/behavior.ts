@@ -8,7 +8,7 @@
  * kinds. Gaming flags and uncalibrated classes are record-only, never above info. Times are epoch seconds.
  */
 import { LINK_KIND_ATTR, resolveSpanKind } from '@tangle-network/agent-trace-contract'
-import { isInheritedSpan, isRecordedToolCall, SUBAGENT_SPAWN_ATTR, SUBAGENT_SPAWN_TASK_ATTR } from './adapters/provenance.js'
+import { hasUnresolvedTool, isInheritedSpan, isRecordedToolCall, SUBAGENT_SPAWN_ATTR, SUBAGENT_SPAWN_TASK_ATTR } from './adapters/provenance.js'
 import { isRuntimeSteer, recordedAgentName, recordedNodeLabel, sessionIdFromAttributes, TRACE_ID_MINTED_ATTR } from './attributes.js'
 import { distinctSpans, spanKey } from './span-identity.js'
 import { dominantModel } from './execution.js'
@@ -61,7 +61,7 @@ const FALLBACK: Partial<Record<TraceLiveActionKind, BehaviorCategory>> = { verif
 
 export type BehaviorCategory =
   | 'thinking' | 'inbound' | 'settled' | 'implementing' | 'process_files' | 'verifying' | 'integrating' | 'building'
-  | 'exploring' | 'reviewing' | 'communicating' | 'running' | 'idle' | 'looping'
+  | 'exploring' | 'reviewing' | 'communicating' | 'running' | 'idle' | 'looping' | 'unknown'
 type ElapsedCategory = BehaviorCategory | 'waiting'
 export type BehaviorFlagKind = 'check_edit' | 'test_delete' | 'test_edited_to_pass' | 'verification_capped' | 'claim_without_reading'
 type SpanFlag = BehaviorFlagKind | 'claim' | 'test_edit'
@@ -369,7 +369,7 @@ function groupNodes(spans: readonly OtlpSpan[], now: number, unknowns: Set<strin
 }
 
 type Mail = { readonly kind: string; readonly to: string | null }
-type Event = BehaviorSpanClass & { readonly t: number; readonly e: number; readonly waitSeconds: number; readonly cat: BehaviorCategory; readonly name: string; readonly tool: string; readonly call: boolean; readonly span: string; readonly ok: boolean; readonly llm: boolean; readonly tokens_in: number | null; readonly tokens_out: number | null; readonly mail: Mail | null }
+type Event = BehaviorSpanClass & { readonly t: number; readonly e: number; readonly unfinished: boolean; readonly waitSeconds: number; readonly cat: BehaviorCategory; readonly name: string; readonly tool: string; readonly call: boolean; readonly span: string; readonly ok: boolean; readonly llm: boolean; readonly tokens_in: number | null; readonly tokens_out: number | null; readonly mail: Mail | null }
 
 /** Whom a call messaged or started: a coordination call, a harness's own spawn or message (Codex `spawn_agent`, `send_message`, `followup_task`; a Claude Code subagent), or a `fleet send`. */
 function mailOf(span: OtlpSpan, cls: BehaviorSpanClass, parent: string | null): Mail | null {
@@ -394,7 +394,7 @@ function nodeEvents(n: RawNode): Event[] {
     const input = SHELL_TOOLS.has(tool) ? parseInput(s.attributes['input.value']) : {}
     const sleep = FOREGROUND_SLEEP.exec(String(input.command ?? input.cmd ?? ''))
     const waitSeconds = sleep ? Number(sleep[1]) * SLEEP_UNIT[sleep[2]!]! : 0
-    return { ...cls, cat: cls.category, t: ts(s.start_time), e: ts(s.end_time || s.start_time), waitSeconds, name: s.name, tool, call: isRecordedToolCall(s), span: s.span_id, ok: !failed(s), llm: resolveSpanKind(s) === 'LLM',
+    return { ...cls, unfinished: hasUnresolvedTool(s), cat: cls.category, t: ts(s.start_time), e: ts(s.end_time || s.start_time), waitSeconds, name: s.name, tool, call: isRecordedToolCall(s), span: s.span_id, ok: !failed(s), llm: resolveSpanKind(s) === 'LLM',
       tokens_in: num(s.attributes['gen_ai.usage.input_tokens']), tokens_out: num(s.attributes['gen_ai.usage.output_tokens']), mail: mailOf(s, cls, n.parent) }
   }).sort((x, y) => x.t - y.t || x.span.localeCompare(y.span))
 }
@@ -408,16 +408,23 @@ interface Segment { readonly a: number; readonly b: number; readonly cat: Elapse
 function timeline(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: BehaviorStall[], stopped: readonly BehaviorStoppedInterval[]): Pick<ReadNode, 'segs' | 'marks'> {
   const segs: Segment[] = []
   const marks: Mark[] = []
-  const idle = (a: number, b: number, span: string): void => {
+  let unfinished: string | null = null
+  const gap = (a: number, b: number, span: string): void => {
+    if (unfinished !== null) {
+      if (b > a) segs.push({ a, b, cat: 'unknown', span: unfinished })
+      return
+    }
     if (b - a < IDLE_S) return
     segs.push({ a, b, cat: 'idle', span })
     stalls.push({ node: n.id, at: a, minutes: round((b - a) / 60, 1), after: span })
   }
   ev.forEach((e, i) => {
     const nxt = i + 1 < ev.length ? ev[i + 1]!.t : n.end
+    // A later independent call can account for its own interval, but cannot close the earlier call.
+    if (e.unfinished) unfinished = e.span
     // Only the elapsed foreground sleep is waiting. A following command can do real work.
     const waitEnd = Math.min(e.e, e.t + e.waitSeconds, nxt)
-    const activeEnd = e.cat === 'thinking' ? Math.max(e.e, e.t + 1) : e.t + SEG_CAP_S
+    const activeEnd = unfinished !== null ? Math.max(e.e, e.t) : e.cat === 'thinking' ? Math.max(e.e, e.t + 1) : e.t + SEG_CAP_S
     const explained = Math.min(nxt, e.waitSeconds > 0 ? e.e : activeEnd)
     // An act explains nothing past the stop that followed it.
     const end = stopped.find((pause) => pause.from > e.t && pause.from < explained)?.from ?? explained
@@ -431,10 +438,10 @@ function timeline(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
     let from = end
     for (const pause of stopped) {
       if (pause.to <= from || pause.from >= nxt) continue
-      idle(from, Math.max(from, pause.from), e.span)
+      gap(from, Math.max(from, pause.from), e.span)
       from = Math.max(from, pause.to)
     }
-    idle(from, nxt, e.span)
+    gap(from, nxt, e.span)
   })
   return { segs, marks }
 }
@@ -591,7 +598,7 @@ function drift(read: readonly ReadNode[], cats: ReadonlyMap<string, ReadonlyArra
     if (m.ok === undefined || w < 0 || w >= nwin) continue
     rows[w]!.calls += 1; rows[w]!.failed += m.ok ? 0 : 1
   }
-  for (const c of cats.values()) c.forEach((cat, w) => { if (cat != null && cat !== 'idle' && cat !== 'waiting') rows[w]!.active += 1 })
+  for (const c of cats.values()) c.forEach((cat, w) => { if (cat != null && cat !== 'idle' && cat !== 'waiting' && cat !== 'unknown') rows[w]!.active += 1 })
   return rows
 }
 
@@ -629,12 +636,13 @@ function readNode({ spans, ...n }: RawNode, acc: Accumulator, unknowns: Set<stri
   for (const [worker, spawn] of spawnsOf(spans)) acc.spawned.set(worker, spawn)
   const byCat: Record<string, number> = {}
   for (const s of segs) byCat[s.cat] = (byCat[s.cat] || 0) + (s.b - s.a)
+  if (byCat.unknown) unknowns.add('A tool call has no recorded end; the unaccounted time after it is unknown.')
   const calls = ev.filter((e) => e.call)
   const failedCalls = calls.filter((e) => !e.ok)
   const stoppedS = stopped === undefined ? 0 : stoppedWithin(n.start, n.end, stopped)
   const hours = Math.max((n.end - n.start - stoppedS) / 3600, 1 / 60)
   const known = ev.filter((e) => e.tokens_in != null)
-  const lastActive = [...segs].reverse().map(s => s.cat).find(cat => cat !== 'idle' && cat !== 'waiting')
+  const lastActive = [...segs].reverse().map(s => s.cat).find(cat => cat !== 'idle' && cat !== 'waiting' && cat !== 'unknown')
   const node: BehaviorNode = {
     agent_id: recordedAgentId(n.id, spans, unknowns),
     id: n.id, label: n.label, parent: n.parent, depth: n.depth, state: n.state, profile: n.profile, model: n.model, harness: n.harness,
