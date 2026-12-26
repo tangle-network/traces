@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { INTERRUPT_TEXT, isFleetTurn } from './adapters/actor.js'
 import { ACTOR_ATTR } from './adapters/conversation.js'
 import { canonicalJson } from './adapters/tool-io.js'
-import { INHERITED_SOURCE_ATTR, isInheritedSpan } from './adapters/provenance.js'
+import { hasUnresolvedTool, INHERITED_SOURCE_ATTR, isInheritedSpan } from './adapters/provenance.js'
 import { modelCallContextTokens } from './execution.js'
 import type { OtlpSpan } from './otlp.js'
 import type { SessionFact } from './session-facts.js'
@@ -491,10 +491,21 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
   const points = timeline(records.filter((span) => !isInherited(span)))
   const stalls: Stall[] = []
   const stallIntervals: Array<readonly [number, number]> = []
+  let uncertain = false
+  let unknownMs = 0
   let activeMs = 0
   for (let i = 1; i < points.length; i++) {
     const before = points[i - 1]!.at
     const gap = points[i]!.at - before
+    if (hasUnresolvedTool(points[i - 1]!.span)) uncertain = true
+    if (uncertain && gap > 0) {
+      // A later command can still account for its own duration. Otherwise there is no observed end to start an idle gap.
+      const next = points[i]!
+      if (!(next.end && timeOf(next.span.start_time) !== null && Date.parse(next.span.start_time) <= before)) {
+        unknownMs += gap
+        continue
+      }
+    }
     activeMs += Math.min(gap, STALL_MS)
     if (gap < STALL_MS) continue
     // Every record at the instant the gap ended: a turn sent in among them makes it a wait.
@@ -511,6 +522,7 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
     })
     stallIntervals.push([before, points[i]!.at])
   }
+  const unknown = unknownMs ? 'Unaccounted time after a tool call with no recorded end is unknown.' : null
   const noTime = "no record of this session's own carries a readable time"
   const stallFact: SessionFact<readonly Stall[]> = points.length === 0
     ? { value: null, spanIds: [], unavailable: noTime }
@@ -518,6 +530,7 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
         value: stalls.slice(0, STALL_LIST_CAP),
         spanIds: stalls.map((stall) => stall.spanId),
         unavailable: null,
+        ...(unknown && { partial: unknown }),
         ...(stalls.length > STALL_LIST_CAP
           ? { partial: `${stalls.length - STALL_LIST_CAP} of ${stalls.length} stalls omitted; the spanIds are complete` }
           : {}),
@@ -587,7 +600,7 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
 
   const commandFact = <T>(value: T, spanIds: readonly string[]): SessionFact<T> =>
     unread === null ? { value, spanIds, unavailable: null } : { value: null, spanIds: [], unavailable: unread }
-  const unavailable = [unread, points.length === 0 ? noTime : null].filter((reason) => reason !== null).join('; ')
+  const unavailable = [unread, unknown, points.length === 0 ? noTime : null].filter((reason) => reason !== null).join('; ')
   return {
     waste: {
       minutes: unavailable === '' ? minutes(unionMs([...streakIntervals, ...stallIntervals])) : null,
@@ -608,7 +621,7 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
     },
     activeMinutes: points.length === 0
       ? { value: null, spanIds: [], unavailable: noTime }
-      : { value: minutes(activeMs), spanIds: [], unavailable: null },
+      : { value: minutes(activeMs), spanIds: [], unavailable: null, ...(unknown && { partial: unknown }) },
   }
 }
 

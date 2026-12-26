@@ -127,3 +127,9 @@ export function isSubagentSpan(attributes: Readonly<Record<string, unknown>>): b
 export function isRecordedToolCall(span: OtlpSpan): boolean {
   return !isSynthesizedSpan(span.attributes) && !isInheritedSpan(span.attributes) && resolveSpanKind(span) === 'TOOL'
 }
+
+/** A recorded call whose harness never supplied a terminal result. A point timestamp alone cannot establish that. */
+export function hasUnresolvedTool(span: OtlpSpan): boolean {
+  const status = span.attributes['tangle.tool.status']
+  return isRecordedToolCall(span) && (status === 'pending' || status === 'running' || status === 'interrupted')
+}

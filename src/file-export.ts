@@ -358,6 +358,8 @@ function toolPart(row: JsonObject): JsonObject | undefined {
 
 /** What a tool part's events recorded: the call's name, input, output and error, the latest of each. */
 interface ToolPartState {
+  open?: boolean
+  terminal?: boolean
   tool?: string
   input?: unknown
   output?: unknown
@@ -376,6 +378,8 @@ function foldToolPart(into: ToolPartState, part: JsonObject): void {
   if (input !== undefined && !(isObject(input) && Object.keys(input).length === 0)) into.input = input
   if (state?.output !== undefined) into.output = state.output
   into.error = stringValue(state?.error) ?? into.error
+  if (state?.status === 'running' || state?.status === 'pending') into.open = true
+  if (state?.status === 'completed' || state?.status === 'failed' || state?.status === 'error') into.terminal = true
   const start = isoTime(time?.start)
   if (start && (into.start === undefined || start < into.start)) into.start = start
   into.end = isoTime(time?.end) ?? into.end
@@ -459,6 +463,7 @@ function sandboxEventsToSpans(rows: readonly JsonObject[], wrapper?: JsonObject)
     const type = eventType(row) ?? 'event'
     const time = partState?.start ?? (part !== undefined ? firstTimeOfPart.get(part) : undefined) ?? eventTimestamp(row) ?? previousTime
     previousTime = time
+    const unfinished = partState?.open && !partState.terminal && !partState.end
     const { status, message } = (part !== undefined ? errorOfPart.get(part) : undefined) ?? eventStatus(row, type)
     const { kind, tool } = partState ? { kind: 'TOOL' as const, tool: partState.tool } : eventKind(row, type)
     const name = kind === 'TOOL' && tool ? `tool.${tool}` : `event.${type}`
@@ -473,6 +478,7 @@ function sandboxEventsToSpans(rows: readonly JsonObject[], wrapper?: JsonObject)
       'traces.source_format': 'sandbox-events',
       'traces.event.type': type,
       'traces.event.index': index,
+      ...(unfinished && { 'tangle.tool.status': 'pending' }),
       ...(kind === 'TOOL'
         ? toolIoAttributes({ input: toolInput, output: toolOutput, argsCaptured: toolInput !== undefined })
         : {}),
@@ -492,8 +498,8 @@ function sandboxEventsToSpans(rows: readonly JsonObject[], wrapper?: JsonObject)
       name,
       kind,
       startTime: time,
-      endTime: partState?.end !== undefined && partState.end >= time ? partState.end : eventEndTimestamp(row, time),
-      status,
+      endTime: partState?.end !== undefined && partState.end >= time ? partState.end : eventEndTimestamp(row, unfinished ? eventTimestamp(row) ?? time : time),
+      status: unfinished && status !== 'ERROR' ? 'UNSET' : status,
       statusMessage: message,
       service,
       agent: service,
