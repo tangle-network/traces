@@ -22,7 +22,8 @@ interface SetupRow {
   message?: { content?: unknown }
 }
 
-const WANTED = ['"type":"instructions"', '"type":"assistant"', '"isMeta":true'].map((needle) => Buffer.from(needle))
+/** A row with none of these is not parsed. Bare strings, so a row's spacing does not matter. */
+const WANTED = ['"instructions"', '"assistant"', '"isMeta"'].map((needle) => Buffer.from(needle))
 const SKILL_DIRECTORY = /^Base directory for this skill: ([^\n]*)\n/u
 /** The record before the text of a skill the harness opened on its own, with no Skill call and often no directory line. */
 const SKILL_ANNOUNCED = /<command-name>\/?([^<\s]+)<\/command-name>\s*<skill-format>true/u
@@ -72,7 +73,7 @@ async function readSetupChanges(path: string, signal?: AbortSignal): Promise<Age
   })
   for await (const row of rows) {
     const at = row.timestamp
-    if (typeof at !== 'string') continue
+    if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) continue
     const blocks = records(row.message?.content)
     if (row.type === 'attachment' && row.attachment?.type === 'instructions') {
       const loaded = profileDigest(row.attachment.files)
@@ -94,9 +95,15 @@ async function readSetupChanges(path: string, signal?: AbortSignal): Promise<Age
   return changes
 }
 
-/** Stamp {@link SETUP_CHANGES_ATTR} on the root of the session at `path`; a transcript that records no setup gets none. */
+/**
+ * Stamp {@link SETUP_CHANGES_ATTR} on the root of the session at `path`; a transcript that records no setup gets none.
+ * A read of the latest turn alone starts its root there. The setup loaded before that is still in force,
+ * but a skill opened before it belongs to a turn this read leaves out.
+ */
 export async function stampSetupChanges(path: string, spans: readonly OtlpSpan[], signal?: AbortSignal): Promise<void> {
   const root = spans.find((span) => span.parent_span_id === null)
-  const changes = root ? await readSetupChanges(path, signal) : []
-  if (changes.length > 0) root!.attributes[SETUP_CHANGES_ATTR] = JSON.stringify(changes)
+  if (!root) return
+  const start = Date.parse(root.start_time)
+  const changes = (await readSetupChanges(path, signal)).filter((change) => !change.skill || Date.parse(change.at) >= start)
+  if (changes.length > 0) root.attributes[SETUP_CHANGES_ATTR] = JSON.stringify(changes)
 }

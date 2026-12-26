@@ -93,6 +93,8 @@ interface Machine {
   /** The person's home on the machine that recorded the session. */
   readonly home: string
   readonly memory: string
+  /** Write each row with spaces between its JSON tokens. */
+  readonly spaced?: boolean
 }
 
 /**
@@ -101,15 +103,16 @@ interface Machine {
  *
  *   t+00  human  "Check the parser."
  *   t+01  loads  CLAUDE.md, AGENTS.md, AGENTS.private.md (v1), the project's file, memory
+ *   t+03  loads  a damaged record, whose time cannot be read
  *   t+05  opus   opens the skill `verify`, whose text arrives at t+07 with the call's arguments
  *   t+08  opus   "Checked."
- *   t+09  loads  the skill `authoring`, which the harness opens on its own
  *   t+10  human  "Now fix it."
+ *   t+11  loads  the skill `authoring`, which the harness opens on its own
  *   t+12  fable  "On it."
  *   t+14  loads  the same files, AGENTS.private.md now v2
  *   t+16  fable  "Fixed."
  */
-async function recordedSetup({ id, home, memory }: Machine): Promise<string> {
+async function recordedSetup({ id, home, memory, spaced }: Machine): Promise<string> {
   let n = 0
   const row = (second: number, type: string, extra: object) => ({
     sessionId: id, cwd: fx.cwd, version: '2.1.357', isSidechain: false, uuid: `${id.slice(0, 8)}-s${n += 1}`, timestamp: at(second), type, ...extra,
@@ -133,20 +136,22 @@ async function recordedSetup({ id, home, memory }: Machine): Promise<string> {
   const rows = [
     user(0, 'Check the parser.', { origin: { kind: 'human' } }),
     loads(1, 'v1'),
+    { ...loads(3, 'unread'), timestamp: 'not a time' },
     reply(5, 'claude-opus-5-6', [{ type: 'tool_use', id: 'toolu-skill', name: 'Skill', input: { skill: 'verify', args: ARGUMENT } }]),
     user(6, [{ type: 'tool_result', tool_use_id: 'toolu-skill', content: 'Launching skill: verify' }]),
     user(7, [{ type: 'text', text: `Base directory for this skill: ${home}/.claude/skills/verify\n\n# Verify\n\nRun it.\n\n\nARGUMENTS: ${ARGUMENT}` }], { isMeta: true, sourceToolUseID: 'toolu-skill' }),
     reply(8, 'claude-opus-5-6', [{ type: 'text', text: 'Checked.' }]),
-    user(9, '<command-message>authoring</command-message>\n<command-name>authoring</command-name>\n<skill-format>true</skill-format>', { isMeta: true }),
-    user(9, [{ type: 'text', text: '# Authoring' }], { isMeta: true }),
     user(10, 'Now fix it.', { origin: { kind: 'human' } }),
+    user(11, '<command-message>authoring</command-message>\n<command-name>authoring</command-name>\n<skill-format>true</skill-format>', { isMeta: true }),
+    user(11, [{ type: 'text', text: '# Authoring' }], { isMeta: true }),
     reply(12, 'claude-fable-5-2', [{ type: 'text', text: 'On it.' }]),
     loads(14, 'v2'),
     reply(16, 'claude-fable-5-2', [{ type: 'text', text: 'Fixed.' }]),
   ]
   const path = join(fx.home, '.claude', 'projects', 'recorded-setup', `${id}.jsonl`)
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, `${rows.map((entry) => JSON.stringify(entry)).join('\n')}\n`)
+  const line = (entry: object): string => spaced ? JSON.stringify(entry, null, 1).replaceAll(/\n */gu, ' ') : JSON.stringify(entry)
+  await writeFile(path, `${rows.map(line).join('\n')}\n`)
   return path
 }
 
@@ -181,8 +186,8 @@ describe('facts: who acted, from the transcript when no hook recorded it', () =>
     expect(agent.unavailable).toBeNull()
   })
 
-  it('gives one version one digest on every machine, whatever the home, project memory or skill arguments', async () => {
-    const other = await agentOf(await recordedSetup({ id: 'c0a7e2a5-5555-4555-8555-555555555555', home: '/home/two', memory: 'another note' }))
+  it('gives one version one digest on every machine, whatever the home, project memory or row spacing', async () => {
+    const other = await agentOf(await recordedSetup({ id: 'c0a7e2a5-5555-4555-8555-555555555555', home: '/home/two', memory: 'another note', spaced: true }))
     expect(setups(other)).toEqual(setups(await agentOf(path)))
   })
 
