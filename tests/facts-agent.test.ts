@@ -154,6 +154,9 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 const instructions = (version: string): string =>
   `instructions-v2:sha256:${sha256(`== CLAUDE.md\n# Claude\n== AGENTS.md\n# Shared\n== AGENTS.private.md\n${PRIVATE} ${version}\n`)}`
 const VERIFY = { name: 'verify', digest: `skill-text-v1:sha256:${sha256('# Verify\n\nRun it.')}` }
+/** An answer's entries without their turn ids, which differ between sessions and between readers. */
+const setups = (agent: AgentFact): object[] =>
+  (agent.value!.turns as Array<Record<string, unknown>>).map(({ turnSpanId: _turn, ...entry }) => entry)
 const AUTHORING = { name: 'authoring', digest: `skill-text-v1:sha256:${sha256('# Authoring')}` }
 
 describe('facts: who acted, from the transcript when no hook recorded it', () => {
@@ -180,7 +183,6 @@ describe('facts: who acted, from the transcript when no hook recorded it', () =>
 
   it('gives one version one digest on every machine, whatever the home, project memory or skill arguments', async () => {
     const other = await agentOf(await recordedSetup({ id: 'c0a7e2a5-5555-4555-8555-555555555555', home: '/home/two', memory: 'another note' }))
-    const setups = (agent: AgentFact) => (agent.value!.turns as Array<Record<string, unknown>>).map(({ turnSpanId: _turn, ...entry }) => entry)
     expect(setups(other)).toEqual(setups(await agentOf(path)))
   })
 
@@ -195,13 +197,11 @@ describe('facts: who acted, from the transcript when no hook recorded it', () =>
   })
 
   it('reads the same turns from an export and from the latest-turn reader', async () => {
-    const { turns } = (await agentOf(path)).value as { turns: object[] }
+    const whole = await agentOf(path)
     const exported = join(fx.root, 'recorded-setup.otlp.jsonl')
     expect((await runCli(['convert', path, '--no-content', '--out', exported], { env: fx.env })).code).toBe(0)
-    expect((await agentOf(exported)).value!.turns).toEqual(turns)
-    const latest = (await agentOf(path, '--latest-turn')).value!.turns as object[]
-    expect(latest.map(({ turnSpanId: _turn, ...entry }: Record<string, unknown>) => entry))
-      .toEqual(turns.slice(1).map(({ turnSpanId: _turn, ...entry }: Record<string, unknown>) => entry))
+    expect((await agentOf(exported)).value!.turns).toEqual(whole.value!.turns)
+    expect(setups(await agentOf(path, '--latest-turn'))).toEqual(setups(whole).slice(1))
   })
 
   it('prints digests and names, never the instruction text, and stays shareable', async () => {
