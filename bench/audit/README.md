@@ -18,6 +18,7 @@ from a scored run of both arms on this benchmark, with the costs reported.
 | `cli.ts` | The runner: write fixtures, write gold, run an arm, score an answers file. |
 | `arms.ts` | The facts, raw-files and traces arms. |
 | `large.ts` | The large-session arm: one session of about 50,000 spans and its four questions. |
+| `outputs.ts` | A digest of every output `pnpm check:release` compares with the previous release. |
 | `facts-score.json` | The facts arm's committed score; it may only rise. |
 
 Everything the fixtures contain is invented. No content from any real session appears in
@@ -240,29 +241,20 @@ runs the facts arm on one.
 - `pnpm test` runs the facts arm (`tests/bench-audit-facts.test.ts`) and fails when any question
   `facts-score.json` lists as correct is not, or the canonical or held-out count falls below it.
   The score may only rise; raise `facts-score.json` in the change that raises it.
-- Before a release tag, `pnpm check:release` compares the candidate with the previous release
-  tag on its first-parent history. A change to the facts command or its help, the
-  inspect-agent-traces skill, or the session readers requires a paired run. The check reads
-  the [affected Git paths and session reader dependency](release-paths.json), including changes
-  to the declared reader range or its frozen artifact. Keep the policy current when moving or adding
-  a command or reader implementation.
-- When a pair is required, run and score both arms once with the same agent, model, prompts
-  and budget. The traces arm must answer at least as many canonical questions correctly as
-  raw-files at a strictly lower total cost. Fix lost questions in facts or its help.
-- Put the measured canonical facts score on its own line in the release notes as
-  `Facts X/N at $0`. For a pair, add `Raw-files Y/N at $Z` and `Traces W/N at $V`
-  on separate lines with the total costs from the scores. For other changes, the check
-  prints the required “Paired raw-files/traces run not required.” line with the previous
-  tag and every touched path, including the release notes themselves. Copy that line
-  into the notes and rerun the gate. The check runs the facts arm at $0.
-- A pair is also not required when every output the traces arm can read on the bench corpus is
-  byte-identical to the previous tag's ([`equivalence.ts`](equivalence.ts) lists them: the facts
-  arm on every wording, the skill, every command's help, and the deterministic commands over each
-  fixture session). `node scripts/check-release-audit.mjs --equivalence <version>` builds both
-  trees, runs the corpus (twice at HEAD) and prints the line to copy:
-  “Paired raw-files/traces run not required: every traces-arm output on the bench corpus is
-  identical.” with the affected paths and both digests. `check:release` recomputes it. Any
-  difference, or any output it cannot compute, leaves the paired scores required.
+- Before a release tag, `pnpm check:release` builds the previous release tag and the candidate and
+  compares every output listed in [`outputs.ts`](outputs.ts) over the fixture sessions: the facts arm
+  on every wording, the skill, every command's help, and the deterministic commands. It runs the
+  candidate's corpus twice, because an output that varies between runs cannot be compared. An output
+  it cannot compute fails the check.
+- The release notes carry the facts arm's canonical score on a line of its own, `Facts X/N at $0`.
+- When outputs differ, the check prints their names. The release notes list each one, in backticks as
+  printed, on a line with the pull request that caused it, for example
+  ``- `traces --help`, `traces facts --help`: #336``. The number must be one merged since the previous
+  tag. The check cannot tell whether it is the right one; the release's reviewer reads that. To see
+  what changed in an output, run `pnpm bench:audit outputs --work <dir> --json <file> --raw <dir>` with
+  `--traces` and `--skills` from each build.
+- No release check runs a model. Whether an agent answers better with traces than with raw files is
+  measured only when someone runs the model arms by hand.
 
 ## What `pnpm test` covers
 
@@ -273,7 +265,8 @@ runs the facts arm on one.
   same path a real arm takes; and the scorer's leaf rules, citation resolution, answers-file
   validation, tallies, and the runner end to end.
 - `tests/bench-audit-facts.test.ts`: the facts arm against `facts-score.json`.
+- `tests/release-audit.test.mjs`: the release rule's output comparison and notes check, on real builds.
 
-The model arms are not in `pnpm test`: they cost money, they are not deterministic, and CI
-must not depend on a model provider. A single paired run supports a claim about that run, not
-a general one; repeat before claiming an arm is better.
+The model arms are not in `pnpm test` or any release check: they cost money, they are not
+deterministic, and CI must not depend on a model provider. A single paired run supports a claim
+about that run, not a general one; repeat before claiming an arm is better.
