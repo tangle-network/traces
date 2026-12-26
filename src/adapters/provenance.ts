@@ -84,6 +84,13 @@ export interface UnlinkedSubagent {
   readonly detail: string
 }
 
+/**
+ * Every change of the setup a Claude Code session's agent ran with, as a JSON
+ * list of `AgentSetupChange` in record order, stamped on the root span. Digests
+ * and names only.
+ */
+export const SETUP_CHANGES_ATTR = 'traces.claude.setup_changes'
+
 /** Count of subagent spans in the batch, stamped on the root span. */
 export const SUBAGENT_SPAN_COUNT_ATTR = 'traces.session.subagent_span_count'
 

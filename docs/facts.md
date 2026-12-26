@@ -51,7 +51,20 @@ A Claude Code Workflow subagent that no call of its session can be linked to is 
 | `measurements.activeMinutes`, `.skills`, `.modelCalls`, `.guardRefusals`, `.limitStop` | minutes worked (gaps capped at 10); skills used, by the classifier `traces skills` uses; the context each model call read, including one folded in under `traces.span.subagent` (input + cache read + cache write): `contextTokens.mean`, and `.p50` from 2 calls, and `latencyByContext`, a tool result of the same child to its next reply in 100k-token bands (`0-100k` … `900k+`), `p50Ms`/`p90Ms` from 2 replies, leaving out waits of 10 minutes or more; the `toolCalls` a hook refused (`hook error: <guard>`), `byGuard`; and the limit notice the session stopped on, its run's error or else its last reply, with its `kind`: the window it names (`weekly`, `monthly`, `session`, `5-hour`; Claude Code "You've hit your monthly spend limit", OpenCode "Usage limit reached for 5 hour"), else `credits` when it offers credits (Codex "You’ve hit your usage limit … purchase more credits"), else `usage`; else `null` |
 | `repo`, `cwd`, `changedFiles`, `finalMessages`, `recordFile`, `record` | the repository and recorded cwd, files the session changed, and the last message of the agent and each subagent. With `--format json`, `recordFile` is the session file, and `record` sits on each `humanTurns` entry, `firstFailure` (the failing call's result, else the call), `commands` row (its latest run's result) and each of its `nonZeroExits`, and `changedFiles` entry (the call that first changed it), the record it came from: `{line}` in `recordFile`, `{file, line}` in a subagent's file, `null` when no record names it. Cite `recordFile:line` instead of searching the files. Absent under `--no-content` |
 | `firstFailure` | the first failure among the session's own records, with its blame; `unknown` when no status was recorded, `ambiguous` when two ended at once |
-| `agent` | the profile, model, harness and directive that acted, from the root span, else the session-identity record |
+| `agent` | the profile, model, harness and directive that acted, from the root span, else the session-identity record, else what the Claude Code transcript records ([below](#who-acted)) |
+
+## Who acted
+
+A Claude Code session can switch model or reload changed instructions midway, so `agent.value.turns` answers per turn. Each entry covers consecutive model calls made on one typed turn by one model under one setup: `at`, `turnSpanId`, `modelCalls`, `model`, `effort`, `profileDigest`, and `skills`, the skills opened since the entry before it. A turn whose model or instructions change has one entry for each. The entry in force at a time is the last one whose `at` is not after it.
+Without an identity record, `source` is `transcript`, and `model` and `profileDigest` are given for the session only when they held for every call. When one changed, `partial` names it.
+
+A digest names its recipe, so digests of two recipes never compare equal. No text is printed or exported.
+
+| Digest | What it covers |
+|---|---|
+| `instructions-v2:sha256:…` | the person's own instruction files with every file they import, sorted by file name. The project's files and the memory file are left out |
+| `skill-text-v1:sha256:…` | a skill's text as the agent received it: its `SKILL.md` without the frontmatter, the directory line and the call's arguments |
+| `sha256:…` | an identity record's own digest, which leaves out files imported from outside the directory of `CLAUDE.md` |
 
 ## Turns
 

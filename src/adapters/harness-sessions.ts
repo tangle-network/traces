@@ -34,6 +34,7 @@ import { checkNativeFile, isClaudeStreamJson, nativeFormat, stringTooLong } from
 import type { HarnessTraceAdapter, LocateOptions, ParentTaskResolution, ParseOptions, SessionRef, SpawnedChildResolution } from '../types.js'
 import { codexActor } from './actor.js'
 import { ClaudeAdapter, spawnsSubagent, spawnTaskName } from './claude.js'
+import { stampSetupChanges } from './claude-setup.js'
 import { stampNativeProvenance } from './native-provenance.js'
 import { SUBAGENT_SPAWN_ATTR, SUBAGENT_SPAWN_TASK_ATTR } from './provenance.js'
 import { asTracesSpan, messageText, presentationSpans } from './harness-presentation.js'
@@ -709,6 +710,7 @@ export class HarnessSessionsAdapter implements HarnessTraceAdapter {
   async parse(ref: SessionRef, options: ParseOptions = {}): Promise<OtlpSpan[]> {
     const fileFormat = this.readsSqlite() ? undefined : await checkNativeFile(ref, this.harness)
     const spans = await this.parseSource(ref, options)
+    if (this.nativeHarness === 'claude-code') await stampSetupChanges(ref.path, spans, options.signal)
     // Both legacy and shared readers can project a root from a foreign timestamp. If the
     // bytes did not identify the format, require an actual record or a recorded root failure.
     if (this.readsSqlite() || fileFormat || spans.some(s => isRecordSpan(s) || s.parent_span_id === null && s.status.code === 'ERROR')) return spans

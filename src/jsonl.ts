@@ -20,7 +20,11 @@ export interface JsonlCorruptionReceipt {
   rawBytes: 'local_source_only'
 }
 
-export type JsonlReadOptions = { captureSources?: boolean } & (
+export type JsonlReadOptions = {
+  captureSources?: boolean
+  /** Parse only the rows whose raw bytes this accepts; the rest are passed over unread. */
+  only?: (row: Buffer) => boolean
+} & (
   | { mode?: 'strict'; signal?: AbortSignal }
   | {
       mode: 'recover'
@@ -75,7 +79,7 @@ function parseLine<T>(
   options: JsonlReadOptions,
 ): T | undefined {
   const jsonBytes = rawLine.at(-1) === 0x0d ? rawLine.subarray(0, -1) : rawLine
-  if (jsonBytes.length === 0) return undefined
+  if (jsonBytes.length === 0 || options.only?.(jsonBytes) === false) return undefined
   if (!isUtf8(jsonBytes)) return handleCorruption(rawLine, path, lineNumber, byteOffset, options)
   try {
     // The decode and the parse are both inside the try: a row longer than

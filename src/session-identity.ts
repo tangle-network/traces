@@ -2,17 +2,22 @@
  * Who acted in a session: the profile, model, harness, skill set and directive
  * variant, read under agent-trace-contract's `ATTR` keys.
  *
- * Three sources, in precedence order, each key taken from the first that has it:
+ * Four sources, in precedence order, each key taken from the first that has it:
  *
  *   1. `spans`: the root span's `agent.*` attributes, written by any producer on
  *      agent-trace-contract 2.1.0 or later (agent-runtime runs). A supervised run
  *      has one identity per node, so only the root speaks for the session; the
  *      rest stays on the spans.
  *   2. `session-identity`: `<home>/.local/state/session-identity/claude-code/<id>.json`,
- *      written by dotfiles' SessionStart hook for interactive Claude Code. Its
- *      `attributes` already use the `ATTR` keys.
+ *      written by dotfiles' SessionStart hook for interactive Claude Code until
+ *      the hook was removed on 2026-12-24. Its `attributes` already use the
+ *      `ATTR` keys.
  *   3. `directives-log`: `<home>/.claude/directives-log.jsonl`, which names only
  *      the directive variant, for Claude Code sessions from before the record.
+ *   4. `transcript`: the setup the Claude Code transcript itself records
+ *      (`adapters/claude-setup.ts`), folded with the session's model calls. A
+ *      session can change its model or its instructions, so this source answers
+ *      per turn (`turns`), and for the session only what held for every call.
  *
  * An absent key stays absent; nothing is filled with a placeholder.
  */
@@ -31,11 +36,45 @@ export interface AgentIdentityFact {
   readonly directiveVariant?: string
   /** The first source, in precedence order, that supplied any key. */
   readonly source: AgentIdentitySourceName
+  /** Who acted when, in order. Absent when the transcript records no setup. */
+  readonly turns?: readonly AgentTurnFact[]
 }
 
-export type AgentIdentitySourceName = 'spans' | 'session-identity' | 'directives-log'
+export type AgentIdentitySourceName = 'spans' | 'session-identity' | 'directives-log' | 'transcript'
 
-type IdentityField = Exclude<keyof AgentIdentityFact, 'source'>
+/** A skill the agent opened, with the digest of the text it was given. */
+export interface OpenedSkill {
+  readonly name: string
+  readonly digest: string
+}
+
+/** One change of the setup an agent runs with, as its transcript records it. */
+export interface AgentSetupChange {
+  readonly at: string
+  readonly profileDigest?: string
+  readonly effort?: string
+  readonly skill?: OpenedSkill
+}
+
+/**
+ * Consecutive model calls made on one typed turn by one model under one setup.
+ * A turn whose model or instructions change midway has one entry for each. The
+ * entry in force at a time is the last one whose `at` is not after it.
+ */
+export interface AgentTurnFact {
+  /** When the first of these calls was made. */
+  readonly at: string
+  /** The typed turn they answered; null before the session's first. */
+  readonly turnSpanId: string | null
+  readonly modelCalls: number
+  readonly model?: string
+  readonly effort?: string
+  readonly profileDigest?: string
+  /** Skills opened since the entry before this one. Absent when none was. */
+  readonly skills?: readonly OpenedSkill[]
+}
+
+type IdentityField = Exclude<keyof AgentIdentityFact, 'source' | 'turns'>
 
 /** Each identity field and the contract attribute that carries it. */
 export const AGENT_IDENTITY_KEYS: ReadonlyArray<readonly [IdentityField, string]> = [
@@ -69,6 +108,49 @@ export function identityFieldsOf(attributes: Readonly<Record<string, unknown>>):
     if (typeof value === 'string' && value.length > 0) fields[field] = value
   }
   return fields
+}
+
+/** Who made each of a session's model calls, from the setup in force when it was made. `calls` and `turns` are in time order. */
+export function agentTurnsOf(
+  calls: ReadonlyArray<{ readonly at: string; readonly model: string | null }>,
+  turns: ReadonlyArray<{ readonly at: string; readonly spanId: string }>,
+  changes: readonly AgentSetupChange[],
+): AgentTurnFact[] {
+  const entries: Array<{ at: string; who: Partial<AgentTurnFact> & { turnSpanId: string | null }; modelCalls: number; skills: OpenedSkill[] }> = []
+  let setup: Pick<AgentSetupChange, 'profileDigest' | 'effort'> = {}
+  let turnSpanId: string | null = null
+  let turn = 0
+  let change = 0
+  for (const { at, model } of calls) {
+    const by = (record: { readonly at: string } | undefined): boolean => record !== undefined && Date.parse(record.at) <= Date.parse(at)
+    const skills: OpenedSkill[] = []
+    for (; by(changes[change]); change += 1) {
+      const { at: _at, skill, ...changed } = changes[change]!
+      setup = { ...setup, ...changed }
+      if (skill) skills.push(skill)
+    }
+    for (; by(turns[turn]); turn += 1) turnSpanId = turns[turn]!.spanId
+    const who = { turnSpanId, ...(model === null ? {} : { model }), ...setup }
+    const last = entries.at(-1)
+    if (last && (['turnSpanId', 'model', 'effort', 'profileDigest'] as const).every((key) => last.who[key] === who[key])) {
+      last.modelCalls += 1
+      last.skills.push(...skills)
+    } else entries.push({ at, who, modelCalls: 1, skills })
+  }
+  return entries.map(({ at, who, modelCalls, skills }) => ({ at, ...who, modelCalls, ...(skills.length > 0 ? { skills } : {}) }))
+}
+
+/** What held for every one of a session's model calls, and the names of the fields that changed. */
+export function sessionIdentityOf(turns: readonly AgentTurnFact[]): { readonly source: AgentIdentitySource; readonly changed: readonly string[] } {
+  const fields: Partial<Record<IdentityField, string>> = { harness: 'claude-code' }
+  const changed: string[] = []
+  for (const key of ['model', 'profileDigest'] as const) {
+    const values = new Set(turns.map((entry) => entry[key]))
+    const [only] = values
+    if (values.size > 1) changed.push(key)
+    else if (only !== undefined) fields[key] = only
+  }
+  return { source: { source: 'transcript', fields }, changed }
 }
 
 /** Each key from the first source that has it; null when no source has any. */
@@ -152,8 +234,8 @@ export function sessionIdentityLookup(home: string): AgentIdentityLookup {
     return {
       sources,
       reason:
-        `no session identity record at ${recordPath} and no entry in ${join(home, DIRECTIVES_LOG)}: ` +
-        'the session predates the SessionStart hook that writes the record, or the hook is not installed',
+        `no session identity record at ${recordPath}, no entry in ${join(home, DIRECTIVES_LOG)}, ` +
+        'and no model call or no recorded setup in the transcript',
     }
   }
 }
