@@ -19,7 +19,7 @@ from a scored run of both arms on this benchmark, with the costs reported.
 | `arms.ts` | The facts, raw-files and traces arms. |
 | `large.ts` | The large-session arm: one session of about 50,000 spans and its four questions. |
 | `outputs.ts` | A digest of every output `pnpm check:release` compares with the previous release. |
-| `facts-score.json` | The facts arm's committed score; it may only rise. |
+| `facts-score.json` | The facts arm's committed score; a release may not fall below the previous tag's. |
 
 Everything the fixtures contain is invented. No content from any real session appears in
 this directory, in its tests, or in anything it generates.
@@ -240,20 +240,34 @@ runs the facts arm on one.
 
 - `pnpm test` runs the facts arm (`tests/bench-audit-facts.test.ts`) and fails when any question
   `facts-score.json` lists as correct is not, or the canonical or held-out count falls below it.
-  The score may only rise; raise `facts-score.json` in the change that raises it.
-- Before a release tag, `pnpm check:release` builds the previous release tag and the candidate and
-  compares every output listed in [`outputs.ts`](outputs.ts) over the fixture sessions: the facts arm
-  on every wording, the skill, every command's help, and the deterministic commands. It runs the
-  candidate's corpus twice, because an output that varies between runs cannot be compared. An output
-  it cannot compute fails the check.
+  Raise `facts-score.json` in the change that raises the score. One pull request can lower both,
+  so the release check reads the score from the previous tag.
+- Before a release tag, `pnpm check:release` compares the candidate with the last `vX.Y.Z` tag on its
+  first-parent history. It ignores any other tag, so a prerelease is also compared with the last full
+  release.
+- It refuses the release when a canonical question the previous tag's `facts-score.json` lists as
+  correct is no longer answered correctly, or when the count fell. Questions are compared one by one,
+  so a question added since cannot hide a lost one. A question that is no longer asked is left out of
+  the comparison, and the notes must list it like a changed output. A previous tag with no
+  `facts-score.json` fails the check.
+- It builds both commits and compares every output listed in [`outputs.ts`](outputs.ts) over the
+  fixture sessions: the facts arm on every wording, the skill, every command's help, and the
+  deterministic commands. It runs the candidate's corpus twice, because an output that varies between
+  runs cannot be compared. An output it cannot compute fails the check.
+- **A fault outside those outputs is invisible to this check.** It reads three synthetic Codex and
+  Claude Code sessions with a few options of each command. A broken `check --share-safe`, `graphs`
+  table or OpenCode reader changes none of the outputs, and the check reports no difference.
+  `0 outputs differ` means these outputs are the same, not that the release is. Only `pnpm test`
+  covers the rest.
 - The release notes carry the facts arm's canonical score on a line of its own, `Facts X/N at $0`.
 - When outputs differ, the check prints their names. The release notes list each one, in backticks as
   printed, on a line with the pull request that caused it, for example
-  ``- #123: `traces facts --help`, `traces list --help` ``. The number must be one merged since the
-  previous tag. The check cannot tell whether it is the right one; the release's reviewer reads that.
-  To see what changed in an output, run
-  `pnpm bench:audit outputs --work <dir> --json <file> --raw <dir>` with `--traces` and `--skills`
-  from each build.
+  ``- #123: `traces facts --help`, `traces list --help` ``. The number counts only when main's own
+  history since the previous tag has that pull request's merge or squash commit. An issue, another
+  repository's number or a pull request merged by rebase does not count. The check cannot tell
+  whether it is the right pull request; the release's reviewer reads that. To see what changed in an
+  output, run `pnpm bench:audit outputs --work <dir> --json <file> --raw <dir>` with `--traces` and
+  `--skills` from each build.
 - No release check runs a model. Whether an agent answers better with traces than with raw files is
   measured only when someone runs the model arms by hand.
 
@@ -266,7 +280,7 @@ runs the facts arm on one.
   same path a real arm takes; and the scorer's leaf rules, citation resolution, answers-file
   validation, tallies, and the runner end to end.
 - `tests/bench-audit-facts.test.ts`: the facts arm against `facts-score.json`.
-- `tests/release-audit.test.mjs`: the release rule's output comparison and notes check, on real builds.
+- `tests/release-audit.test.mjs`: the release check, on real builds of a made-up release history.
 
 The model arms are not in `pnpm test` or any release check: they cost money, they are not
 deterministic, and CI must not depend on a model provider. A single paired run supports a claim

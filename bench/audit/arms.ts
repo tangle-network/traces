@@ -3,7 +3,7 @@
  *
  * - `facts`: `traces facts --format json` over the three sessions, mapped to the
  *   19 answers by fixed rules. $0 and deterministic; `pnpm test` holds its score
- *   to `facts-score.json`, which may only rise.
+ *   to `facts-score.json`, and a release may not fall below the previous tag's.
  * - `raw-files`: one headless agent per question over a copy of the fixture
  *   tree, with no `traces` on PATH and a fixed budget.
  * - `traces`: the same agent, prompt and budget, with `traces` on PATH and the

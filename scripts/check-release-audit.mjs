@@ -24,6 +24,42 @@ function cloneHistory(repo, history) {
   // Beelink can fetch a single candidate SHA. A shallow or tagless clone cannot establish the last release.
   const shallow = git(history, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
   git(history, ['fetch', '--quiet', '--tags', ...(shallow ? ['--unshallow'] : []), 'origin', head])
+  git(history, ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+}
+
+// Only a vX.Y.Z tag is a release (the Publish workflow refuses any other). A stray or prerelease
+// tag on the candidate would otherwise be the base, and nothing would differ from it.
+const lastRelease = (history, version) =>
+  git(history, ['describe', '--first-parent', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', '*[!v0-9.]*', '--exclude', `v${version}`, 'HEAD']).trim()
+
+/**
+ * The pull requests merged since the last release: main's own commits that HEAD contains. HEAD's
+ * first parents miss what a release branch took in by merging main, and a commit inside a pull
+ * request can end in an issue's number.
+ */
+function mergedSince(history, base) {
+  const released = new Set(git(history, ['rev-list', `${base}..HEAD`]).split('\n'))
+  return git(history, ['log', '--first-parent', '--format=%H %s', `${base}..origin/main`]).split('\n')
+    .filter(line => released.has(line.split(' ', 1)[0]))
+    .flatMap(line => /^\w+ Merge pull request #(\d+) /u.exec(line)?.[1] ?? /\(#(\d+)\)$/u.exec(line)?.[1] ?? [])
+}
+
+/**
+ * Refuses a facts score below the last release's, read from that release's facts-score.json because
+ * a pull request can lower the checkout's. Questions are compared one by one, so one added since
+ * cannot hide a lost one. Returns the questions the last release answered that are no longer asked.
+ */
+function retiredQuestions(history, base, { canonical, attempts }) {
+  const path = 'bench/audit/facts-score.json'
+  if (!git(history, ['ls-tree', '--name-only', base, '--', path])) throw new Error(`${base} has no ${path}, so nothing shows whether the facts score fell.`)
+  const before = JSON.parse(git(history, ['show', `${base}:${path}`]))
+  const verdicts = new Map(attempts.map(({ question, verdict }) => [question, verdict]))
+  const retired = before.correct.filter(question => !verdicts.has(question))
+  const lost = before.correct.filter(question => verdicts.has(question) && verdicts.get(question) !== 'correct')
+  if (lost.length || canonical.correct < before.canonical.correct - retired.length) {
+    throw new Error(`Facts answers were lost since ${base} (${canonical.correct} correct now, ${before.canonical.correct} then): ${lost.join(', ') || `one that its ${path} does not list`}`)
+  }
+  return retired
 }
 
 /**
@@ -49,31 +85,11 @@ function commitOutputs(history, work, ref, runs) {
   return results[0]
 }
 
-/**
- * What a release changes: the last release tag, how many outputs were compared, the names of
- * those that differ, and the pull requests merged since. Any failure to compute is thrown.
- */
-export function releaseChanges(repo, version) {
-  const scratch = mkdtempSync(join(tmpdir(), 'traces-release-outputs-'))
-  try {
-    const history = join(scratch, 'repo')
-    cloneHistory(repo, history)
-    const base = git(history, ['describe', '--first-parent', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', `v${version}`, 'HEAD']).trim()
-    const subjects = git(history, ['log', '--format=%s', `${base}..HEAD`]).split('\n')
-    const merged = subjects.flatMap(subject => /^Merge pull request #(\d+) /u.exec(subject)?.[1] ?? /\(#(\d+)\)$/u.exec(subject)?.[1] ?? [])
-    const before = commitOutputs(history, join(scratch, 'base'), base, 1)
-    const after = commitOutputs(history, join(scratch, 'head'), 'HEAD', 2)
-    return { base, compared: Object.keys(after).length, differ: differing(before, after), merged }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
-
 /** What check:release prints when the notes carry the facts line and explain every difference; otherwise it throws what is missing. */
 export function checkNotes(notes, facts, { base, compared, differ, merged }) {
   const lines = notes.split(/\r?\n/u)
   const list = names => names.map(name => `- \`${name}\``).join('\n')
-  const explained = name => lines.some(line => line.includes(`\`${name}\``) && [...line.matchAll(/#(\d+)/gu)].some(([, pull]) => merged.includes(pull)))
+  const explained = name => lines.some(line => line.includes(`\`${name}\``) && [...line.matchAll(/(?<![\w/-])#(\d+)\b/gu)].some(([, pull]) => merged.includes(pull)))
   const missing = differ.filter(name => !explained(name))
   const problems = []
   if (!lines.includes(facts)) problems.push(`Release notes must include the measured line: ${facts}`)
@@ -84,16 +100,28 @@ export function checkNotes(notes, facts, { base, compared, differ, merged }) {
   return `${facts}\n${differ.length} of ${compared} outputs differ from ${base}${differ.length ? `, each listed in the notes:\n${list(differ)}` : ''}`
 }
 
+/** Checks the notes of the candidate at HEAD against the last release. Anything it cannot compute is thrown. */
 export function checkReleaseAudit(repo, version) {
   const notes = git(repo, ['show', `HEAD:docs/release-${version}.md`])
-  const work = mkdtempSync(join(tmpdir(), 'traces-release-facts-'))
+  const work = mkdtempSync(join(tmpdir(), 'traces-release-audit-'))
   try {
+    const history = join(work, 'repo')
+    cloneHistory(repo, history)
+    const base = lastRelease(history, version)
     const answers = join(work, 'answers.json')
-    const score = join(work, 'score.json')
+    const json = join(work, 'score.json')
     bench(['arm', '--arm', 'facts', '--work', work, '--out', answers])
-    bench(['score', answers, '--fixtures', join(work, 'fixtures'), '--json', score, '--out', join(work, 'score.md')])
-    const { correct, attempts } = JSON.parse(readFileSync(score, 'utf8')).canonical
-    return checkNotes(notes, `Facts ${correct}/${attempts} at $0`, releaseChanges(repo, version))
+    bench(['score', answers, '--fixtures', join(work, 'fixtures'), '--json', json, '--out', join(work, 'score.md')])
+    const score = JSON.parse(readFileSync(json, 'utf8'))
+    const retired = retiredQuestions(history, base, score)
+    const before = commitOutputs(history, join(work, 'base'), base, 1)
+    const after = commitOutputs(history, join(work, 'head'), 'HEAD', 2)
+    return checkNotes(notes, `Facts ${score.canonical.correct}/${score.canonical.attempts} at $0`, {
+      base,
+      compared: Object.keys(after).length,
+      differ: [...differing(before, after), ...retired.map(question => `facts question ${question}, no longer asked`)],
+      merged: mergedSince(history, base),
+    })
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
