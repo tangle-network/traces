@@ -1,11 +1,8 @@
 /**
- * What the traces arm can read on the bench corpus, as digests (U11 output equivalence).
+ * What an agent using traces can read on the bench corpus, as one digest per output (U11).
  *
- * The paired run shows the traces arm still beats raw files. When a release changes
- * release-path files but every output the traces arm can read on this corpus is
- * byte-identical to the last release's, a model run would measure sampling noise only.
- * `scripts/check-release-audit.mjs` builds both trees, runs this over each, and exempts
- * the pair only when the digests match.
+ * `scripts/check-release-audit.mjs` builds the last release and the candidate, runs this
+ * over each, and requires the release notes to explain every output that differs.
  *
  * The outputs, all over the generated fixture tree and a store home over it:
  * - the facts arm's answers on every wording, canonical and held-out;
@@ -19,8 +16,7 @@
  *
  * Each output is its exit code, stdout and stderr, with the build's own version and
  * commit stamp, the machine's hostname and the work directory replaced by placeholders, so two builds of one
- * source on two machines give one digest. A command that does not finish makes the
- * digest unavailable, which keeps the paired run required.
+ * source on two machines give one digest. A command that does not finish fails the run.
  */
 
 import { createHash } from 'node:crypto'
@@ -44,18 +40,7 @@ export interface OutputsOptions {
   readonly raw?: string
 }
 
-export interface ArmOutputs {
-  /** sha256 of each output, by name. */
-  readonly outputs: Record<string, string>
-  /** sha256 of the sorted `outputs` object as JSON. */
-  readonly digest: string
-}
-
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-
-export function digestOf(outputs: Record<string, string>): string {
-  return sha256(JSON.stringify(Object.fromEntries(Object.entries(outputs).sort(([a], [b]) => (a < b ? -1 : 1)))))
-}
 
 async function files(dir: string): Promise<string[]> {
   const found: string[] = []
@@ -69,7 +54,8 @@ async function files(dir: string): Promise<string[]> {
 
 const TIMEOUT_MS = 300_000
 
-export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
+/** sha256 of each output, by name. */
+export async function armOutputs(options: OutputsOptions): Promise<Record<string, string>> {
   await mkdir(join(options.work, 'tmp'), { recursive: true })
   if (options.raw) await mkdir(options.raw, { recursive: true })
   const env = { PATH: process.env.PATH, TMPDIR: join(options.work, 'tmp'), NO_COLOR: '1', TZ: 'UTC', LANG: 'C', ...await storeHome(options.root, join(options.work, 'store')) }
@@ -126,5 +112,5 @@ export async function armOutputs(options: OutputsOptions): Promise<ArmOutputs> {
   const facts = await runArm({ arm: 'facts', root: options.root, manifest: options.manifest, cli: options.cli, work: join(options.work, 'facts-arm'), variants: 'all' })
   outputs['facts arm answers, every wording'] = sha256(normalize(JSON.stringify(facts)))
 
-  return { outputs, digest: digestOf(outputs) }
+  return outputs
 }
