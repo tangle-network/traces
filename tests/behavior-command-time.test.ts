@@ -18,19 +18,19 @@ function update(id: string, minute: number, status: 'running' | 'completed') {
 
 it('distinguishes an observed silence from a call with no recorded end', async () => {
   // There are 35 minutes between the first two calls. The second gets no result before the third starts 475 minutes later.
-  const events = [update('first', 0, 'completed'), update('unfinished', 35, 'running'), update('next', 510, 'completed')]
+  const events = [update('first', 0, 'completed'), update('unfinished', 35, 'running'), update('next', 510, 'completed'), update('last', 545, 'completed')]
   const session = sandboxEventsSession({ harness: 'opencode', nativeSessionId: 'session-test', task: '', answer: '', events })
   const native = await projectHarnessSession(session, 'opencode')
   native.root.attributes['tangle.node.id'] = 'fixture-node'
   for (const spans of [native.spans, exportTraceEvidenceRows(events, { format: 'sandbox-events' }).spans]) {
     const report = behaviorFromSpans(spans)
     expect(report.nodes).toHaveLength(1)
-    expect(report.stalls.map(stall => stall.minutes)).toEqual([20])
-    expect(report.nodes[0]?.idle_min).toBe(20)
+    expect(report.stalls.map(stall => stall.minutes)).toEqual([20, 20])
+    expect(report.nodes[0]?.idle_min).toBe(40)
     expect(report.nodes[0]?.by_cat.unknown).toBe(475)
     const tools = spans.filter(isRecordedToolCall)
     const facts = computeSessionMeasurements({ spans, records: tools, tools, sessionId: 'session-test', harness: 'opencode' })
-    expect(facts.waste.stalls.value?.map(stall => stall.minutes)).toEqual([35])
+    expect(facts.waste.stalls.value?.map(stall => stall.minutes)).toEqual([35, 35])
     expect(facts.waste.stalls.partial).toContain('unknown')
     expect(facts.waste.minutes).toBeNull()
     const unknown = report.windows.filter(window => window.category === 'unknown')

@@ -491,14 +491,14 @@ function measureTime(spans: readonly OtlpSpan[], records: readonly OtlpSpan[], t
   const points = timeline(records.filter((span) => !isInherited(span)))
   const stalls: Stall[] = []
   const stallIntervals: Array<readonly [number, number]> = []
-  let uncertain = false
+  let uncertainAt = -Infinity
   let unknownMs = 0
   let activeMs = 0
   for (let i = 1; i < points.length; i++) {
     const before = points[i - 1]!.at
     const gap = points[i]!.at - before
-    if (hasUnresolvedTool(points[i - 1]!.span)) uncertain = true
-    if (uncertain && gap > 0) {
+    if (hasUnresolvedTool(points[i - 1]!.span)) uncertainAt = before
+    if (uncertainAt === before && gap > 0) {
       // A later command can still account for its own duration. Otherwise there is no observed end to start an idle gap.
       const next = points[i]!
       if (!(next.end && timeOf(next.span.start_time) !== null && Date.parse(next.span.start_time) <= before)) {

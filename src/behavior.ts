@@ -409,6 +409,7 @@ function timeline(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
   const segs: Segment[] = []
   const marks: Mark[] = []
   let unfinished: string | null = null
+  let observedAt = -Infinity
   const gap = (a: number, b: number, span: string): void => {
     if (unfinished !== null) {
       if (b > a) segs.push({ a, b, cat: 'unknown', span: unfinished })
@@ -420,7 +421,10 @@ function timeline(ev: readonly Event[], n: Pick<RawNode, 'id' | 'end'>, stalls: 
   }
   ev.forEach((e, i) => {
     const nxt = i + 1 < ev.length ? ev[i + 1]!.t : n.end
-    // A later independent call can account for its own interval, but cannot close the earlier call.
+    // An unresolved update cannot explain the silence until the next observation. Simultaneous sibling spans
+    // are the same observation; their sort order must not restore confidence in the gap.
+    if (e.t > observedAt) unfinished = null
+    observedAt = e.t
     if (e.unfinished) unfinished = e.span
     // Only the elapsed foreground sleep is waiting. A following command can do real work.
     const waitEnd = Math.min(e.e, e.t + e.waitSeconds, nxt)
