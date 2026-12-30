@@ -195,7 +195,7 @@ Fill `templates/report.md`. One page. The rules that matter:
 - End with the decision they have to make, not with a summary of findings.
 
 Then read it back as the buyer and ask the five gate questions in
-`~/company/gtm/personas/customer-facing-commercial-reviewer.md`. Ship only on five yeses.
+`~/company/gtm/audience/buyers/customer-facing-commercial-reviewer.md`. Ship only on five yeses.
 
 ## Day 5 — hand over and delete
 

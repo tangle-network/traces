@@ -53,6 +53,8 @@ A Claude Code Workflow subagent that no call of its session can be linked to is 
 | `firstFailure` | the first failure among the session's own records, with its blame; `unknown` when no status was recorded, `ambiguous` when two ended at once |
 | `agent` | the profile, model, harness and directive that acted, from the root span, else the session-identity record, else what the Claude Code transcript records ([below](#who-acted)) |
 
+If a tool call has no recorded end, later gaps it could account for have unknown duration as stalls. The stall list keeps the observed gaps and marks coverage partial. Total waste minutes remain unknown.
+
 ## Who acted
 
 A Claude Code session can switch model or reload changed instructions midway, so `agent.value.turns` answers per turn. Each entry covers consecutive model calls made on one typed turn by one model under one setup: `at`, `turnSpanId`, `modelCalls`, `model`, `effort`, `profileDigest`, and `skills`, the skills opened since the entry before it. A turn whose model or instructions change has one entry for each. The entry in force at a time is the last one whose `at` is not after it.
