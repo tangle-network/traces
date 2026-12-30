@@ -1,7 +1,7 @@
 <!--
 One page. If it runs to two, cut findings, not the coverage section.
 Replace every <angle bracket>. Delete this comment before sending.
-Gate before sending: ~/company/gtm/personas/customer-facing-commercial-reviewer.md
+Gate before sending: ~/company/gtm/audience/buyers/customer-facing-commercial-reviewer.md
 -->
 
 # <Customer> agent diagnosis
