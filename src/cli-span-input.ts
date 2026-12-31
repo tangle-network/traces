@@ -119,13 +119,29 @@ export async function collectOtlpSpans(path: string, selector?: string, retained
 
 export async function collectRuntimeSpans(path: string): Promise<CollectedSpans> {
   const reader = await import('./adapters/runtime-run.js')
-  const { isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
-  const input = await isRuntimeSupervisorRunDir(path) ? await reader.readRuntimeRunSpans(path) : undefined
+  const { findSupervisorRunDirs, isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
+  const runtimeDir = await isRuntimeSupervisorRunDir(path)
+  const runtimeDirs = runtimeDir ? [path] : await findSupervisorRunDirs(path)
+  const input = runtimeDir ? await reader.readRuntimeRunSpans(path) : undefined
   if (input?.retained) {
     const otlp = await collectOtlpSpans(path, undefined, input.retained)
     return { ...otlp, sourceGaps: [...input.unknowns, ...(otlp.sourceGaps ?? [])] }
   }
-  return { spans: input?.spans ?? await reader.readRuntimeRunDirectory(path), harness: 'agent-runtime', sources: [], sourceGaps: input?.unknowns }
+  if (input) return { spans: input.spans, harness: 'agent-runtime', sources: [], sourceGaps: input.unknowns }
+  if (runtimeDirs.length > 0) {
+    return { spans: await reader.readRuntimeRunDirectory(path), harness: 'agent-runtime', sources: [] }
+  }
+
+  // Discovery runs keep their trace rows under otlp/ or evidence/ and share
+  // the run record layout, but are not Runtime supervisor directories.
+  try {
+    return await collectOtlpSpans(path)
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('no analyzable spans in ')) {
+      return { spans: [], harness: 'otlp', sources: [] }
+    }
+    throw error
+  }
 }
 
 export async function collectImportedSpans(

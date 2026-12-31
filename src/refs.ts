@@ -230,7 +230,7 @@ async function directoryRef(path: string, ref: string): Promise<ResolvedRef | Re
   }
   // The run-tree reader is loaded only for a directory ref, so other commands never load it.
   const { findSupervisorRunDirs, isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
-  if (await isRuntimeSupervisorRunDir(path)) return { kind: 'run-dir', ref, path }
+  if (await isRuntimeSupervisorRunDir(path) || await isDiscoveryRunDir(path)) return { kind: 'run-dir', ref, path }
   if (await isStoreRoot(path)) return { kind: 'store-root', ref, path: resolve(path) }
   if ((await findSupervisorRunDirs(path)).length > 0) return { kind: 'run-dir', ref, path }
   // A tree with no OTLP in it may hold retained session files, each read by its content.
@@ -405,13 +405,22 @@ async function pathRef(ref: string, options: ResolveRefOptions): Promise<Resolve
 
 // ── Run ids ───────────────────────────────────────────────────────────
 
-/** A bare name is a run id when a configured run root holds a Runtime run directory of that name. */
+/** A Discovery run keeps records beside its OTLP evidence, without Runtime's supervisor journal. */
+async function isDiscoveryRunDir(path: string): Promise<boolean> {
+  const hasRecords = (await isFile(join(path, 'lifecycle.jsonl'))) || (await isFile(join(path, 'procedure-record.json')))
+  if (!hasRecords) return false
+  return (await isDirectory(join(path, 'otlp'))) || (await isDirectory(join(path, 'evidence')))
+}
+
+/** A bare name is a run id when a configured run root holds a Runtime or Discovery run directory of that name. */
 async function runRootRef(ref: string, runRoots: readonly string[]): Promise<ResolvedRef | undefined> {
   if (runRoots.length === 0 || looksLikePath(ref) || ref.includes(sep) || ref === '..') return undefined
   const { isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
   for (const root of runRoots) {
     const path = join(root, ref)
-    if (await isDirectory(path) && await isRuntimeSupervisorRunDir(path)) return { kind: 'run-dir', ref, path }
+    if (await isDirectory(path) && (await isRuntimeSupervisorRunDir(path) || await isDiscoveryRunDir(path))) {
+      return { kind: 'run-dir', ref, path }
+    }
   }
   return undefined
 }
