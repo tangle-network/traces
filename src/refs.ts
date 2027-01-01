@@ -14,8 +14,8 @@
  *      and `path#branch=<id>` pick one run from a span file. A native
  *      SQLite database takes `path#session=<exact native id>`.
  *   2. A bare name is a run id when a configured run root (`TRACES_RUN_ROOTS`,
- *      or the install's config) holds a Runtime run directory of that name,
- *      or when a configured resolver (`TRACES_RESOLVERS`, or the config) names
+ *      or the install's config) holds a directory of that name, read as its
+ *      path is, or when a configured resolver (`TRACES_RESOLVERS`, or the config) names
  *      the files that hold it: each is then read as if it were named here.
  *   3. Anything else is a session id, or a unique prefix or suffix of at least
  *      8 characters, looked up across every harness (in the store root named
@@ -405,13 +405,13 @@ async function pathRef(ref: string, options: ResolveRefOptions): Promise<Resolve
 
 // ── Run ids ───────────────────────────────────────────────────────────
 
-/** A bare name is a run id when a configured run root holds a Runtime run directory of that name. */
-async function runRootRef(ref: string, runRoots: readonly string[]): Promise<ResolvedRef | undefined> {
-  if (runRoots.length === 0 || looksLikePath(ref) || ref.includes(sep) || ref === '..') return undefined
-  const { isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
+/** A bare name is a run id when a configured run root holds a directory of that name, which reads exactly as its path does. */
+async function runRootRef(ref: string, runRoots: readonly string[]): Promise<ResolvedRef | ResolvedRef[] | undefined> {
+  // An empty ref (an unset shell variable) would name the run root itself.
+  if (ref === '' || looksLikePath(ref) || ref.includes(sep)) return undefined
   for (const root of runRoots) {
     const path = join(root, ref)
-    if (await isDirectory(path) && await isRuntimeSupervisorRunDir(path)) return { kind: 'run-dir', ref, path }
+    if (await isDirectory(path)) return directoryRef(path, ref)
   }
   return undefined
 }
