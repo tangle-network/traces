@@ -1205,8 +1205,8 @@ async function cmdWatch(args: CliArgs): Promise<void> {
   if (source && (named!.spans.length > 1 || named!.sessions.length > 0)) {
     throw new UsageError('watch follows one run tree or span file at a time, or harness sessions: traces watch <run-dir|file> or traces watch <id…>')
   }
-  if (source?.ref.startsWith('intelligence:') && !args.once) {
-    throw new UsageError(`watch follows records on this machine, and ${source.ref} was fetched once; add --once, or run it again for what arrived since`)
+  if (source?.ref.startsWith('intelligence:')) {
+    throw new UsageError(`watch follows records on this machine; read ${source.ref} with \`traces facts\` or \`traces analyze\`, which fetch it again on each run`)
   }
   const jsonl = args.format === 'jsonl'
   if (source && !jsonl) return cmdWatchRunTarget(source.path, args)
