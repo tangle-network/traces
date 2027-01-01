@@ -16,7 +16,9 @@ import { runCli } from './run-cli.js'
 
 const SERVED = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'otlp-json', 'intelligence-spans.ndjson')
 const TRACE = 'ptid_0151a91b-b949-494d-b74a-066cddf14344'
+/** The service reads the tenant from the key and ignores the tenant header. */
 const KEY = 'test-intelligence-key'
+const OTHER_TENANT_KEY = 'test-intelligence-key-of-another-tenant'
 
 let root: string
 let server: Server
@@ -30,11 +32,12 @@ beforeAll(async () => {
   server = createServer((request, response) => {
     const url = request.url!
     requests.push({ url, headers: request.headers })
-    if (request.headers.authorization !== `Bearer ${KEY}`) return void response.writeHead(403).end('{"error":"forbidden"}')
+    const key = request.headers.authorization?.replace('Bearer ', '')
+    if (key !== KEY && key !== OTHER_TENANT_KEY) return void response.writeHead(403).end('{"error":"forbidden"}')
     if (url.includes('moved')) return void response.writeHead(307, { location: '/elsewhere' }).end()
     response.writeHead(200, { 'content-type': 'application/x-ndjson' })
     if (url.includes('cut')) return void response.write(rows.slice(0, rows.indexOf('\n') + 1), () => response.destroy())
-    const held = request.headers['x-tangle-tenant-id'] === 'tenant-b' ? rows.replaceAll('synthetic check', 'other tenant') : rows
+    const held = key === OTHER_TENANT_KEY ? rows.replaceAll('synthetic check', 'other tenant') : rows
     response.end(url === `/v1/traces/${TRACE}/spans.ndjson` ? held : '')
   })
   server.listen(0, '127.0.0.1')
@@ -84,21 +87,32 @@ describe('a trace Tangle Intelligence holds', () => {
 
   it('never changes a copy for another tenant that reads the same id', async () => {
     const { env, kept } = await home()
-    for (const tenant of ['tenant-a', 'tenant-b', 'tenant-a']) {
-      const run = await runCli(['facts', `intelligence:${TRACE}`], { env: { ...env, TANGLE_TENANT_ID: tenant } })
+    for (const key of [KEY, OTHER_TENANT_KEY, KEY]) {
+      const run = await runCli(['facts', `intelligence:${TRACE}`], { env: { ...env, TANGLE_INGEST_API_KEY: key } })
       expect(run.code, run.stderr).toBe(0)
     }
     const copies = await Promise.all((await readdir(kept)).map((name) => readFile(join(kept, name), 'utf8')))
     expect(copies.sort()).toEqual([rows, rows.replaceAll('synthetic check', 'other tenant')].sort())
   })
 
-  it('says that no span was sent under an id, rather than reading it as an empty run', async () => {
-    const { env, kept } = await home()
+  it('says that the tenant of the key holds no span under an id, rather than reading it as an empty run', async () => {
+    const { env, kept } = await home({ TANGLE_TENANT_ID: 'not-the-tenant-of-the-key' })
     const run = await runCli(['facts', 'intelligence:ptid_never-sent', '--format', 'json'], { env })
     expect(run.code).toBe(2)
     expect(run.stdout).toBe('')
-    expect(JSON.parse(run.stderr)).toMatchObject({ code: 'unreadable', error: expect.stringContaining('holds no span of trace ptid_never-sent for tenant tenant-a') })
+    expect(JSON.parse(run.stderr)).toMatchObject({ code: 'unreadable', error: expect.stringContaining('holds no span of trace ptid_never-sent for the tenant of this key') })
+    expect(run.stderr).not.toContain('not-the-tenant-of-the-key')
     expect(await readdir(kept)).toEqual([])
+  })
+
+  it('is not watched: the copy does not grow', async () => {
+    const { env } = await home()
+    for (const flags of [[], ['--once'], ['--once', '--format', 'jsonl']]) {
+      const run = await runCli(['watch', `intelligence:${TRACE}`, ...flags], { env })
+      expect(run.code).toBe(2)
+      expect(run.stdout).toBe('')
+      expect(run.stderr).toContain('watch follows records on this machine')
+    }
   })
 
   it('never reads a part of a trace as the whole', async () => {

@@ -47,7 +47,7 @@ export async function fetchIntelligenceTrace(traceId: string): Promise<string> {
   }).catch((error: unknown) => { throw unreadable(fetchError(error)) })
   if (!response.ok) {
     const said = (await response.text().catch(() => '')).trim().slice(0, 200)
-    const check = response.status === 401 || response.status === 403 ? '; check the key and TANGLE_TENANT_ID' : ''
+    const check = response.status === 401 || response.status === 403 ? '; check the key' : ''
     throw unreadable(`it answered ${response.status}${said ? ` ${said}` : ''}${check}`)
   }
 
@@ -63,8 +63,9 @@ export async function fetchIntelligenceTrace(traceId: string): Promise<string> {
       for await (const chunk of chunks) { digest.update(chunk); yield chunk }
     }, createWriteStream(partial, { mode: 0o600 }))
     if ((await stat(partial)).size === 0) {
+      // The service reads the tenant from the key, whatever TANGLE_TENANT_ID says.
       throw new RefError(
-        `Intelligence at ${base} holds no span of trace ${traceId} for tenant ${tenant.tenantId}: nothing was sent under that id, or another tenant holds it`,
+        `Intelligence at ${base} holds no span of trace ${traceId} for the tenant of this key: nothing was sent under that id, or another tenant holds it`,
         'unreadable',
       )
     }
