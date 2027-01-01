@@ -22,6 +22,8 @@
  *      beside it, when there is one). A bare ref that names nothing here is
  *      marked `unresolvedRef`, so the CLI can ask a configured remote host.
  *
+ * `intelligence:<trace-id>` is fetched from Tangle Intelligence and then read as a span file.
+ *
  * `--harness` requires a compatible file reader and narrows an id lookup; an
  * input format named on the command line forces how a file ref is read.
  */
@@ -392,6 +394,8 @@ async function pathRef(ref: string, options: ResolveRefOptions): Promise<Resolve
   const { path, selector } = await splitSelector(ref)
   const info = await statOf(path)
   if (info === null) {
+    const held = /^intelligence:([^#]*)(?:#(.+))?$/u.exec(ref)
+    if (held) return fileRef(await (await import('./intelligence.js')).fetchIntelligenceTrace(held[1]!), ref, held[2], options)
     if (looksLikePath(ref)) throw new RefError(`no such file or directory: ${ref}`, 'unreadable')
     return undefined
   }
