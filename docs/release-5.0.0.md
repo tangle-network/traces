@@ -16,7 +16,7 @@ A run that Runtime kept on a retained Sandbox now shows its OpenCode workers: th
 
 A run id finds the same run as its path, also when the run directory has no journal (#348). `facts` and `behavior` then still print the run's own records: who stopped it, its checks and its cost (#353). With `--no-content` the recorded reasons and messages are withheld (#354). An empty directory under a run root no longer ends the search; the next root, resolver or remote is asked (#353).
 
-`intelligence:<trace-id>` names one trace that Tangle Intelligence holds, in `facts`, `analyze`, `behavior`, `ask`, `convert` and `diff`. It uses the settings of `traces upload`. `watch` refuses it (#349, #352). It was tested against a local server with the service's response format.
+`intelligence:<trace-id>` names one trace that Tangle Intelligence holds, in `facts`, `analyze`, `behavior`, `ask`, `convert` and `diff`. It uses the settings of `traces upload`. `watch` refuses it (#349, #352). `traces --help` lists it among the references (#349). It was tested against a local server with the service's response format.
 
 `traces ask` sends each model key to its own endpoint. With `OPENAI_BASE_URL` set, a Tangle key no longer replaces the OpenAI key (#350).
 
