@@ -357,13 +357,25 @@ async function readSourcedCapture(evidence: Extract<HarnessTranscriptEvidence, {
   }
 }
 
-const recordIds = (session: HarnessSession) => new Set([...session.messages, ...session.modelCalls].map(({ id }) => id))
+/** What each record of a session says. A model call that had not ended, and its message, say nothing yet: they may still grow. */
+function recordsOf({ messages, modelCalls, toolCalls }: HarnessSession): Map<string, string | undefined> {
+  const open = new Set(modelCalls.filter(({ usage, stopReason, error }) => !usage && !stopReason && !error).map(({ id }) => id))
+  return new Map<string, string | undefined>([
+    ...modelCalls.map((call) => [`call ${call.id}`, open.has(call.id) ? undefined : JSON.stringify(call)] as const),
+    ...messages.map((message) => [`message ${message.id}`, open.has(message.modelCallId ?? '') ? undefined : JSON.stringify(message)] as const),
+    // Not the output: opencode may drop an old one from its own record later.
+    ...toolCalls.map(({ id, name, inputText, status }) => [`tool ${id}`, status === 'pending' ? undefined : JSON.stringify([name, inputText, status])] as const),
+  ])
+}
 
 /** The copy that holds every record of the others, as a reentry's does; undefined when they contradict each other. */
 function wholeCopy(copies: readonly HarnessSession[]): HarnessSession | undefined {
-  const last = copies.reduce((best, copy) => recordIds(copy).size >= recordIds(best).size ? copy : best)
-  const held = recordIds(last)
-  return copies.every((copy) => [...recordIds(copy)].every((id) => held.has(id))) ? last : undefined
+  const read = copies.map((session) => recordsOf(session)).map((records, index) => (
+    { session: copies[index]!, records, ended: [...records.values()].filter((says) => says !== undefined).length }))
+  const last = read.reduce((best, copy) => (copy.records.size - best.records.size || copy.ended - best.ended) >= 0 ? copy : best)
+  const held = ({ records }: (typeof read)[number]) =>
+    [...records].every(([id, says]) => last.records.has(id) && (says === undefined || says === last.records.get(id)))
+  return read.every(held) ? last.session : undefined
 }
 
 /** One copy of each session. A node with a contradicted session, or with a run that no capture shows, is left to the run's other sources. */
@@ -388,6 +400,17 @@ function joinSourcedCaptures(captures: readonly SourcedCapture[], eventsOf: Read
     if ([...last.values()].every((runId) => shown.has(runId))) continue
     left.add(keyOf(capture))
     skipped.add(`Runtime node ${nodeId} also has a run without a readable capture, so its opencode transcripts are not read as native facts.`)
+  }
+  // A session read for one node holds the work of every node that shares it, so the journal must not add a node left out.
+  for (let found = true; found;) {
+    found = false
+    const counted = new Set(captures.filter((capture) => left.has(keyOf(capture))).flatMap(({ sessions }) => sessions.map(({ nativeSessionId }) => nativeSessionId)))
+    for (const capture of captures) {
+      if (left.has(keyOf(capture)) || !capture.sessions.some(({ nativeSessionId }) => counted.has(nativeSessionId))) continue
+      left.add(keyOf(capture))
+      skipped.add(`Runtime node ${capture.binding.node!.nodeId} shares an opencode session with a node whose transcripts are not read, so neither is read as native facts.`)
+      found = true
+    }
   }
   const kept = captures.filter((capture) => !left.has(keyOf(capture)))
   const joined = new Map<string, RuntimeNativeCapture>()

@@ -161,6 +161,8 @@ it.each<[string, readonly Worker[], string]>([
   ['an incomplete copy', [{ ...alone, coverageComplete: false }], 'coverage is incomplete'],
   ['a subagent without its session', [{ sessions: [family[0]!] }], 'is not read as native facts'],
   ['an earlier run that nobody captured', [{ ...alone, ranElsewhere: true }], 'also has a run without a readable capture'],
+  ['a worker that shares its session with one left out', [{ ...alone, ranElsewhere: true }, alone], 'shares an opencode session with a node'],
+  ['two copies that count one request differently', [alone, { sessions: [exported('ses_root', [{ id: 'msg_1', input: 999, output: 20 }])] }], 'contradict each other'],
   ['two copies that contradict each other', [alone, { sessions: [exported('ses_root', [{ id: 'msg_other', input: 1, output: 1 }])] }], 'contradict each other'],
 ])('leaves a capture of %s out, says why, and keeps the journal’s own count', async (_case, workers, reason) => {
   const spans = await readRefSpans(await runWith(workers))
