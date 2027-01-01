@@ -12,6 +12,14 @@ Time after a tool call with no recorded end counts as unknown (#344). `traces be
 
 It accepts agent-eval 4 and agent-runtime 17 beside the earlier majors (#338).
 
+A run that Runtime kept on a retained Sandbox now shows its OpenCode workers: their prompts, model calls and tools, read from the capture the box itself recorded. The run's journal must confirm the same node, attempt, profile and run; a capture it cannot confirm is left out with the reason (#347).
+
+A run id finds the same run as its path, also when the run directory has no journal (#348). `facts` and `behavior` then still print the run's own records: who stopped it, its checks and its cost (#353). An empty directory under a run root no longer ends the search; the next root, resolver or remote is asked (#353).
+
+`intelligence:<trace-id>` names one trace that Tangle Intelligence holds, in `facts`, `analyze`, `behavior`, `ask`, `convert` and `diff`. It uses the settings of `traces upload`. `watch` refuses it (#349, #352). It was tested against a local server with the service's response format.
+
+`traces ask` sends each model key to its own endpoint. With `OPENAI_BASE_URL` set, a Tangle key no longer replaces the OpenAI key (#350).
+
 Facts 14/19 at $0
 
 Outputs that changed since 4.0.15:
