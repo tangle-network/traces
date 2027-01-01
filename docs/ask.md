@@ -43,7 +43,7 @@ When the model runs inside OpenCode (`opencode/<model>`) or Kimi Code (`kimi-cod
 
 With both keys set, a `tangle.tools` endpoint gets `TANGLE_API_KEY` and any other `OPENAI_BASE_URL` gets `OPENAI_API_KEY`.
 
-To ask on a subscription you already have, point `OPENAI_BASE_URL` and `OPENAI_API_KEY` at a local bridge that serves it through the OpenAI API, and name the model as the bridge does, such as `--model opencode/zai-coding-plan/glm-5.2`. The bridge chooses the account. Every call of the run goes to that endpoint: `ask` never falls back to another endpoint or key. A subscription puts no price on a call, so `--budget` bounds list prices: a cost reads `estimated`, or `uncaptured` when no list price is known for that exact model name.
+To ask on a subscription you already have, point `OPENAI_BASE_URL` and `OPENAI_API_KEY` at a local bridge that serves it through the OpenAI API, and name the model as the bridge does, such as `--model opencode/zai-coding-plan/glm-5.2`. The bridge chooses the account. Every call of the run goes to that endpoint: `ask` never falls back to another endpoint or key. A subscription puts no price on a call, so `--budget` bounds list prices. A model name with no known price is refused before the first call (`code: model`). Otherwise a cost reads `estimated`, or `uncaptured` when the name has a price to bound the spend but none for the call itself.
 
 For a disconnected device, prepare the pinned bridge in uv’s cache before going offline. `UV_OFFLINE=1` makes uv use cached packages only. Set `UV_CACHE_DIR` to choose a cache. Relative paths start in the directory where you run Traces.
 
