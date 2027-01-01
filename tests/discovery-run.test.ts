@@ -293,6 +293,22 @@ describe('a Discovery run by its id', () => {
     expect(byPath.sessions[0].sessionId).toBe('ses_e27e9fb4bffe4Zb8JOf5bnmJzj')
     expect(await facts(SNARKS)).toEqual(byPath)
 
+    // Its own records answer as they do beside a journal.
+    const behavior = async (ref: string, run: { env: Record<string, string> } = at) => {
+      const read = await runCli(['behavior', ref, '--format', 'json'], run)
+      expect(read.code, read.stderr).toBe(0)
+      return JSON.parse(read.stdout).run_record
+    }
+    const { rootToolPairs: _pairs, ...record } = await behavior(SNARKS, { env })
+    expect(record.stop.operator).toBe('crypto-repro')
+    expect(await behavior(SNARKS)).toMatchObject(record)
+    expect(byPath.runRecord).toMatchObject({ stop: record.stop, checks: record.checks, settle: record.settle })
+    // A directory of spans that is no run can hold a result.json too: that is not a run's record.
+    const spans = join(roots, 'plain-spans-20261114a')
+    await cp(join(run, 'otlp'), join(spans, 'otlp'), { recursive: true })
+    await writeFile(join(spans, 'result.json'), '{"kind":"other"}')
+    expect(await facts(spans)).not.toHaveProperty('runRecord')
+
     // With nothing to read in it, the id fails as loudly as the path, and names the directory it found.
     await rm(join(run, 'otlp'), { recursive: true })
     for (const ref of [run, SNARKS]) {
