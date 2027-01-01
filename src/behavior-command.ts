@@ -1,10 +1,11 @@
 /**
  * `traces behavior`: what each agent did per window, read a session at a time; exit 2 when no span is a tool call.
- * A Runtime run directory adds its own records (`src/run-record.ts`): who stopped it and why, its checks,
+ * A run directory adds its own records (`src/run-record.ts`): who stopped it and why, its checks,
  * and each agent's quiet before the stop. Those records answer even when no span is a tool call. A node
  * still open in an ended run ends when the run did, not now; in a reopened run, an agent's quiet is read
  * from its acts before the reopen.
  */
+import { stat } from 'node:fs/promises'
 import { BEHAVIOR_POLICY, behaviorReader, renderBehaviorText } from './behavior.js'
 import type { CollectedSpans } from './cli-span-input.js'
 import type { CliArgs } from './cli-selection-types.js'
@@ -14,16 +15,22 @@ import { CliError } from './commands.js'
 import type { OtlpSpan } from './otlp.js'
 import { quietBeforeStop, readRunRecord, renderRunRecordLines, reopenSeconds, runEndSeconds, stoppedBetweenGenerations, type RunRecord } from './run-record.js'
 
-/** The one Runtime run directory the selection names, when it names nothing else. */
-export function selectedRunDir(args: CliArgs): string | null {
-  const spans = args.selection?.spans ?? []
-  if (spans.length !== 1 || (args.selection?.sessions.length ?? 0) > 0) return null
-  return spans[0]!.kind === 'run-dir' ? spans[0]!.path : null
+/** A run keeps these whether or not Runtime's journal is there. Any directory of spans can hold a `result.json`. */
+const OWN_RECORDS = ['lifecycle.jsonl', 'procedure-record.json']
+
+/** The records of the one run directory the selection names, when it names nothing else: a Runtime run, or a directory of spans that keeps its run's records beside them. */
+export async function selectedRun(args: CliArgs): Promise<{ readonly dir: string; readonly record: RunRecord } | null> {
+  const [source, ...others] = args.selection?.spans ?? []
+  if (!source || others.length > 0 || (args.selection?.sessions.length ?? 0) > 0) return null
+  if (source.kind === 'spans' && !(await stat(source.path)).isDirectory()) return null
+  const record = await readRunRecord(source.path)
+  if (record === null || (source.kind === 'spans' && !OWN_RECORDS.some((name) => record.read.includes(name)))) return null
+  return { dir: source.path, record }
 }
 
 export async function cmdBehavior(args: CliArgs, forEachBatch: (onBatch: (spans: readonly OtlpSpan[]) => Promise<void>) => Promise<Pick<CollectedSpans, 'sourceGaps' | 'unread' | 'workflow'> & { spanCount: number }>): Promise<void> {
-  const runDir = selectedRunDir(args)
-  const record: RunRecord | null = runDir === null ? null : await readRunRecord(runDir)
+  const run = await selectedRun(args)
+  const record = run?.record ?? null
   const now = record === null ? undefined : runEndSeconds(record)
   const actsBefore = record === null ? undefined : reopenSeconds(record)
   // A reopened run was stopped between its generations: that time is neither idle nor active.
@@ -34,7 +41,7 @@ export async function cmdBehavior(args: CliArgs, forEachBatch: (onBatch: (spans:
   })
   const [selection, pairs] = await Promise.all([
     forEachBatch(async (spans) => reader.add(spans)),
-    record && runDir ? rootToolPairs(runDir, record) : null,
+    run ? rootToolPairs(run.dir, run.record) : null,
   ])
   const progress = pairs ? { rootToolPairs: pairs } : {}
   const gaps = [
