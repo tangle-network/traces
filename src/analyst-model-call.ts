@@ -15,6 +15,9 @@ export { DEFAULT_ANALYST_MODEL }
 /** Default analysis endpoint: the Tangle router, reached with TANGLE_API_KEY. */
 const TANGLE_ROUTER_BASE_URL = 'https://router.tangle.tools/v1'
 
+/** An endpoint a Tangle key belongs to. */
+const TANGLE_ENDPOINT = /^https:\/\/(?:[a-z0-9-]+\.)*tangle\.tools(?:[:/]|$)/iu
+
 /** The DSPy bridge module agent-eval's engine runs (`python -m <module>`). */
 const BRIDGE_MODULE = 'agent_eval_rpc.dspy_rlm_bridge'
 
@@ -334,12 +337,14 @@ export interface AnalysisEngineFromEnvOptions {
  */
 export function analysisEngineFromEnv(opts: AnalysisEngineFromEnvOptions): TraceAnalysisEngine {
   const env = opts.env ?? process.env
-  // The router is the default endpoint, so TANGLE_API_KEY alone is enough.
-  // OPENAI_API_KEY still works and, when it is the only key present, points at
-  // OpenAI directly; otherwise a plain OpenAI key would be sent to the router.
-  const tangleKey = env.TANGLE_API_KEY
-  const openAiKey = env.OPENAI_API_KEY
-  const apiKey = tangleKey || openAiKey
+  // The router is the default endpoint, so TANGLE_API_KEY alone is enough; OPENAI_API_KEY alone
+  // points at OpenAI.
+  const baseUrl = env.OPENAI_BASE_URL || (env.TANGLE_API_KEY ? TANGLE_ROUTER_BASE_URL : 'https://api.openai.com/v1')
+  // With both keys set, each goes to its own side: a Tangle key never replaces the key given for
+  // another endpoint, such as a local bridge to a subscription.
+  const apiKey = TANGLE_ENDPOINT.test(baseUrl)
+    ? env.TANGLE_API_KEY || env.OPENAI_API_KEY
+    : env.OPENAI_API_KEY || env.TANGLE_API_KEY
   if (!apiKey) {
     throw new Error(
       'model-backed analysis needs a model key: TANGLE_API_KEY for the Tangle router (the default endpoint), or ' +
@@ -347,9 +352,6 @@ export function analysisEngineFromEnv(opts: AnalysisEngineFromEnvOptions): Trace
         'gateway. Deterministic analysis needs no key.',
     )
   }
-  const baseUrl =
-    env.OPENAI_BASE_URL ||
-    (tangleKey ? TANGLE_ROUTER_BASE_URL : 'https://api.openai.com/v1')
   const owner = createAnalystModelOwner({
     apiKey,
     baseUrl,
