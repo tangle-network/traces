@@ -12,7 +12,7 @@ import { contentHash } from '@tangle-network/agent-eval'
 import type { TraceSpanEvent } from '@tangle-network/agent-eval/hosted'
 import type { OtlpSpan } from './otlp.js'
 
-function stateHome(): string {
+export function stateHome(): string {
   return process.env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state')
 }
 

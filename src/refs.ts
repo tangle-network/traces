@@ -14,13 +14,15 @@
  *      and `path#branch=<id>` pick one run from a span file. A native
  *      SQLite database takes `path#session=<exact native id>`.
  *   2. A bare name is a run id when a configured run root (`TRACES_RUN_ROOTS`,
- *      or the install's config) holds a Runtime run directory of that name,
- *      or when a configured resolver (`TRACES_RESOLVERS`, or the config) names
+ *      or the install's config) holds a directory of that name, read as its
+ *      path is, or when a configured resolver (`TRACES_RESOLVERS`, or the config) names
  *      the files that hold it: each is then read as if it were named here.
  *   3. Anything else is a session id, or a unique prefix or suffix of at least
  *      8 characters, looked up across every harness (in the store root named
  *      beside it, when there is one). A bare ref that names nothing here is
  *      marked `unresolvedRef`, so the CLI can ask a configured remote host.
+ *
+ * `intelligence:<trace-id>` is fetched from Tangle Intelligence and then read as a span file.
  *
  * `--harness` requires a compatible file reader and narrows an id lookup; an
  * input format named on the command line forces how a file ref is read.
@@ -221,7 +223,8 @@ async function withoutEarlierCopies(paths: readonly string[]): Promise<string[]>
   return kept
 }
 
-async function directoryRef(path: string, ref: string): Promise<ResolvedRef | ResolvedRef[]> {
+/** What a directory holds, or undefined when nothing in it can be read. */
+async function directoryRef(path: string, ref: string): Promise<ResolvedRef | ResolvedRef[] | undefined> {
   if (await isFile(join(path, 'manifest.json'))) {
     for (const file of BUNDLE_SPAN_FILES) {
       if (await isFile(join(path, file))) return { kind: 'spans', ref, path: join(path, file), reader: 'otlp' }
@@ -243,7 +246,8 @@ async function directoryRef(path: string, ref: string): Promise<ResolvedRef | Re
   // Sibling files of one Grok session resolve to the same record; each session is read once.
   const sessions = [...new Map(refs.filter((found) => found.kind === 'session').map((found) => [found.session.path, found])).values()]
   const stored = sessions.filter((found) => harnessOfStorePath(found.session.path))
-  return stored.length > 0 ? stored : sessions.length > 0 ? sessions : { kind: 'spans', ref, path, reader: 'otlp' }
+  if (sessions.length > 0) return stored.length > 0 ? stored : sessions
+  return files.length > 0 ? { kind: 'spans', ref, path, reader: 'otlp' } : undefined
 }
 
 // ── Session ids ───────────────────────────────────────────────────────
@@ -392,12 +396,15 @@ async function pathRef(ref: string, options: ResolveRefOptions): Promise<Resolve
   const { path, selector } = await splitSelector(ref)
   const info = await statOf(path)
   if (info === null) {
+    const held = /^intelligence:([^#]*)(?:#(.+))?$/u.exec(ref)
+    if (held) return fileRef(await (await import('./intelligence.js')).fetchIntelligenceTrace(held[1]!), ref, held[2], options)
     if (looksLikePath(ref)) throw new RefError(`no such file or directory: ${ref}`, 'unreadable')
     return undefined
   }
   if (info.isDirectory()) {
     if (selector) throw new RefError(`${ref}: a #selector picks a run from a span file, not a directory`, 'usage')
-    return directoryRef(path, ref)
+    // Read as OTLP, a directory with nothing in it says what it lacks.
+    return await directoryRef(path, ref) ?? { kind: 'spans', ref, path, reader: 'otlp' }
   }
   if (!info.isFile()) throw new RefError(`${ref} is neither a file nor a directory`, 'unreadable')
   return fileRef(path, ref, selector, options)
@@ -405,15 +412,22 @@ async function pathRef(ref: string, options: ResolveRefOptions): Promise<Resolve
 
 // ── Run ids ───────────────────────────────────────────────────────────
 
-/** A bare name is a run id when a configured run root holds a Runtime run directory of that name. */
-async function runRootRef(ref: string, runRoots: readonly string[]): Promise<ResolvedRef | undefined> {
-  if (runRoots.length === 0 || looksLikePath(ref) || ref.includes(sep) || ref === '..') return undefined
-  const { isRuntimeSupervisorRunDir } = await import('@tangle-network/agent-eval/supervisor-run')
+/**
+ * A bare name is a run id when a configured run root holds a directory of that name, which reads exactly as its path does.
+ * A directory with nothing to read, such as a stub of a run another host holds, is named in `empty` and the lookup goes on.
+ */
+async function runRootRef(ref: string, runRoots: readonly string[]): Promise<{ found?: ResolvedRef | ResolvedRef[]; empty: string[] }> {
+  const empty: string[] = []
+  // An empty ref (an unset shell variable) would name the run root itself.
+  if (ref === '' || looksLikePath(ref) || ref.includes(sep)) return { empty }
   for (const root of runRoots) {
     const path = join(root, ref)
-    if (await isDirectory(path) && await isRuntimeSupervisorRunDir(path)) return { kind: 'run-dir', ref, path }
+    if (!await isDirectory(path)) continue
+    const found = await directoryRef(path, ref)
+    if (found !== undefined) return { found, empty }
+    empty.push(path)
   }
-  return undefined
+  return { empty }
 }
 
 /** How long a resolver may take to name a run's files. */
@@ -460,13 +474,15 @@ async function resolverRef(ref: string, resolvers: readonly string[], options: R
   return undefined
 }
 
-/** A session lookup that found nothing for a bare ref: named as unresolved, with the run roots and resolvers it was also looked for in. */
-async function lookupBare(ref: string, options: ResolveRefOptions, runRoots: readonly string[], resolvers: readonly string[] = []): Promise<ResolvedRef> {
+/** A session lookup that found nothing for a bare ref: named as unresolved, with the run roots, run directories and resolvers it was also looked for in. */
+async function lookupBare(ref: string, options: ResolveRefOptions, runRoots: readonly string[], resolvers: readonly string[] = [], empty: readonly string[] = []): Promise<ResolvedRef> {
   try {
     return await lookupSession(ref, options, undefined)
   } catch (error) {
-    if (!(error instanceof RefError) || error.code !== 'unreadable' || error.candidates.length > 0 || looksLikePath(ref)) throw error
-    const roots = runRoots.length > 0 ? `no run "${ref}" under ${runRoots.join(', ')}, and ` : ''
+    if (!(error instanceof RefError) || error.candidates.length > 0 || looksLikePath(ref)) throw error
+    // An id too short for a session still names the run directory that was found.
+    if (error.code !== 'unreadable' && empty.length === 0) throw error
+    const roots = empty.length > 0 ? `nothing to read in ${empty.join(', ')}, and ` : runRoots.length > 0 ? `no run "${ref}" under ${runRoots.join(', ')}, and ` : ''
     const known = resolvers.length > 0 ? `no resolver (${resolvers.join(', ')}) knows it, and ` : ''
     throw new RefError(`${roots}${known}${error.message}`, 'unreadable', [], ref)
   }
@@ -485,14 +501,14 @@ export async function resolveRefs(refs: readonly string[], options: ResolveRefOp
   const resolved: ResolvedRef[] = []
   const unnamed = refs.some((_, index) => byPath[index] === undefined)
   const { runRoots, resolvers } = unnamed && roots.length === 0 ? readTracesConfig() : { runRoots: [], resolvers: [] }
-  for (const [index, ref] of refs.entries()) {
-    const named = byPath[index] ?? (roots[0]
-      ? await lookupSession(ref, options, roots[0].path)
-      : options.harness === undefined
-        ? await runRootRef(ref, runRoots) ?? await resolverRef(ref, resolvers, options) ?? await lookupBare(ref, options, runRoots, resolvers)
-        : await resolverRef(ref, resolvers, options) ?? await lookupBare(ref, options, [], resolvers))
-    resolved.push(...[named].flat())
+  const lookup = async (ref: string): Promise<ResolvedRef | ResolvedRef[]> => {
+    if (roots[0]) return lookupSession(ref, options, roots[0].path)
+    // A run root holds runs, not one harness's sessions, so `--harness` skips it.
+    const searched = options.harness === undefined ? runRoots : []
+    const { found, empty } = await runRootRef(ref, searched)
+    return found ?? await resolverRef(ref, resolvers, options) ?? lookupBare(ref, options, searched, resolvers, empty)
   }
+  for (const [index, ref] of refs.entries()) resolved.push(...[byPath[index] ?? await lookup(ref)].flat())
   return resolved
 }
 

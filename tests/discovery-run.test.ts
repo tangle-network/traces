@@ -277,6 +277,54 @@ describe('a Discovery run by its id', () => {
     expect(text.stdout).toContain('settle record: wall 43 s · tokens unknown: Runtime reports the usage unknown · compute $0.0024 (free) · opencode/glm-5.3-flash-free (free)')
   }, 120_000)
 
+  it('reads a run by its id as by its path when the run directory holds no Runtime journal', async () => {
+    const roots = await mkdtemp(join(tmpdir(), 'traces-run-root-'))
+    const run = join(roots, SNARKS)
+    await cp(join(RUNS, SNARKS), run, { recursive: true })
+    await rm(join(run, 'spawn-journal.jsonl'))
+    const at = { env: { ...env, TRACES_RUN_ROOTS: roots } }
+    const facts = async (ref: string) => {
+      const read = await runCli(['facts', ref, '--format', 'json'], at)
+      expect(read.code, read.stderr).toBe(0)
+      const { generatedAt, ...report } = JSON.parse(read.stdout)
+      return report
+    }
+    const byPath = await facts(run)
+    expect(byPath.sessions[0].sessionId).toBe('ses_e27e9fb4bffe4Zb8JOf5bnmJzj')
+    expect(await facts(SNARKS)).toEqual(byPath)
+
+    // Its own records answer as they do beside a journal.
+    const behavior = async (ref: string, run: { env: Record<string, string> } = at) => {
+      const read = await runCli(['behavior', ref, '--format', 'json'], run)
+      expect(read.code, read.stderr).toBe(0)
+      return JSON.parse(read.stdout).run_record
+    }
+    const { rootToolPairs: _pairs, ...record } = await behavior(SNARKS, { env })
+    expect(record.stop.operator).toBe('crypto-repro')
+    expect(await behavior(SNARKS)).toMatchObject(record)
+    expect(byPath.runRecord).toMatchObject({ stop: record.stop, checks: record.checks, settle: record.settle })
+    // A directory of spans that is no run can hold a result.json too: that is not a run's record.
+    const spans = join(roots, 'plain-spans-20261114a')
+    await cp(join(run, 'otlp'), join(spans, 'otlp'), { recursive: true })
+    await writeFile(join(spans, 'result.json'), '{"kind":"other"}')
+    expect(await facts(spans)).not.toHaveProperty('runRecord')
+
+    // With nothing to read in it, the id fails as loudly as the path, and names the directory it found.
+    await rm(join(run, 'otlp'), { recursive: true })
+    for (const ref of [run, SNARKS]) {
+      const empty = await runCli(['facts', ref], at)
+      expect(empty.code).toBe(2)
+      expect(empty.stdout).toBe('')
+      expect(empty.stderr).toContain(run)
+    }
+    // An id no root holds names the roots; an empty ref never reads a whole root.
+    const absent = await runCli(['facts', 'no-such-run-20261114a'], at)
+    expect(absent.code).toBe(2)
+    expect(absent.stderr).toContain(`no run "no-such-run-20261114a" under ${roots}`)
+    expect((await runCli(['facts', ''], at)).code).toBe(2)
+    await rm(roots, { recursive: true })
+  }, 120_000)
+
   it('runs on the remote that holds the run, skipping one without traces, and says when none holds it', async () => {
     // A fake ssh runs the remote command here, as the named host's login shell would, with that host's HOME and run roots.
     const hosts = join(dir, 'hosts')
@@ -301,6 +349,17 @@ describe('a Discovery run by its id', () => {
     const there = await runCli(['behavior', KISSING, '--format', 'json'], { env: laptop })
     expect(there.code, there.stderr).toBe(0)
     expect(JSON.parse(there.stdout).run_record).toEqual(JSON.parse(here.stdout).run_record)
+
+    // A directory here with nothing to read in it does not hide the run another host holds; when none holds it, it is named.
+    const stubs = join(dir, 'stubs')
+    await mkdir(join(stubs, KISSING), { recursive: true })
+    const past = await runCli(['behavior', KISSING, '--format', 'json'], { env: { ...laptop, TRACES_RUN_ROOTS: stubs } })
+    expect(past.code, past.stderr).toBe(0)
+    expect(JSON.parse(past.stdout).run_record).toEqual(JSON.parse(here.stdout).run_record)
+    const nowhere = await runCli(['behavior', KISSING], { env: { ...laptop, TRACES_RUN_ROOTS: stubs, TRACES_REMOTES: 'bare' } })
+    expect(nowhere.code).toBe(2)
+    expect(nowhere.stderr).toContain(`nothing to read in ${join(stubs, KISSING)}`)
+    expect(nowhere.stderr).toContain('asked bare')
 
     const written = await runCli(['facts', KISSING, '--out', join(dir, 'out')], { env: laptop })
     expect(written.code).toBe(2)

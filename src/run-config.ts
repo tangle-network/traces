@@ -13,7 +13,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
 export interface TracesConfig {
-  /** Directories whose children are Runtime run directories, each named by its run id. */
+  /** Directories whose children are run directories, each named by its run id. */
   readonly runRoots: readonly string[]
   /**
    * Programs that know a producer's own run ids: `<program> <ref>` prints the absolute path of each

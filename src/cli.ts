@@ -59,8 +59,8 @@ import { readTracesConfig } from './run-config.js'
 import type { HarnessTraceAdapter, SessionRef } from './types.js'
 import type { RefusedSession, UploadPlan } from './upload.js'
 import { cmdSkills } from './skills-command.js'
-import { cmdBehavior, selectedRunDir } from './behavior-command.js'
-import { readRunRecord, renderRunRecordLines } from './run-record.js'
+import { cmdBehavior, selectedRun } from './behavior-command.js'
+import { renderRunRecordLines } from './run-record.js'
 import { collectImportedSpans, collectOtlpSpans, collectRuntimeSpans, mergeCollected, type CollectedSpans } from './cli-span-input.js'
 import type { CliArgs, RefSelection } from './cli-selection-types.js'
 
@@ -721,9 +721,8 @@ function hostOf(args: CliArgs): string {
  */
 async function cmdFacts(args: CliArgs): Promise<void> {
   const format = args.format ?? 'text'
-  // A named Runtime run directory brings its own records (`src/run-record.ts`) beside its sessions' sheets.
-  const runDir = format === 'jsonl' ? null : selectedRunDir(args)
-  const record = runDir === null ? null : await readRunRecord(runDir)
+  // A named run directory brings its own records (`src/run-record.ts`) beside its sessions' sheets.
+  const record = format === 'jsonl' ? null : (await selectedRun(args))?.record ?? null
   const pattern = args.match === undefined ? undefined : new RegExp(args.match)
   if (args.noContent && pattern !== undefined) {
     throw new UsageError('--match searches turn text, which --no-content withholds; drop one of them')
@@ -1204,6 +1203,9 @@ async function cmdWatch(args: CliArgs): Promise<void> {
   const source = named?.spans[0]
   if (source && (named!.spans.length > 1 || named!.sessions.length > 0)) {
     throw new UsageError('watch follows one run tree or span file at a time, or harness sessions: traces watch <run-dir|file> or traces watch <id…>')
+  }
+  if (source?.ref.startsWith('intelligence:')) {
+    throw new UsageError(`watch follows records on this machine; read ${source.ref} with \`traces facts\` or \`traces analyze\`, which fetch it again on each run`)
   }
   const jsonl = args.format === 'jsonl'
   if (source && !jsonl) return cmdWatchRunTarget(source.path, args)

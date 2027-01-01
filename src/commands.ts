@@ -609,7 +609,7 @@ export function renderGlobalHelp(): string {
     '',
     ...rows,
     '',
-    'ref: session id, or 8+ char unique prefix or suffix; session file; OTLP file/dir; bundle dir; run dir or run id; store root',
+    'ref: session id, or 8+ char unique prefix or suffix; session file; OTLP file/dir; bundle dir; run dir or run id; store root; intelligence:<trace-id>',
     'Select: --current  --last N  --since/--until 2h|1d|ISO  --cwd DIR  --harness ID  --latest-turn',
     `Output: --format ${formats.join('|')}  --out PATH  --no-content`,
     'Exit: 0 yes · 1 no (fail, diverged, unsafe) · 2 could not answer (stderr says why)',

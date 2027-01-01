@@ -13,6 +13,7 @@ traces upload spans.otlp.jsonl --dry-run --out preview.otlp.jsonl
 `upload` redacts locally before anything leaves the machine, dedups against sessions already sent, and tags each with its harness, cwd, branch and host.
 It then checks each session's final events, exactly as they would be sent, with the share-safety verdict: an UNSAFE or UNKNOWN session is not sent, not previewed and not marked uploaded, and the command exits 1.
 It needs `TANGLE_INGEST_URL`, `TANGLE_INGEST_API_KEY` (or `TANGLE_API_KEY`) and `TANGLE_TENANT_ID`; `--dry-run` works without them.
+The same settings read a trace back: `traces facts intelligence:<trace-id>` ([Refs](select.md#refs)).
 
 ## What redaction catches
 
