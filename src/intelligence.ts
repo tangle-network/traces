@@ -4,10 +4,11 @@
  * The spans come from the same address, key and tenant `traces upload` sends to, and only a ref that
  * says `intelligence:` uses them. They are kept in a private file under
  * `$XDG_STATE_HOME/traces/intelligence`, so every command reads them as it reads any span file and a
- * cited line can be opened later. Each read fetches the trace again, because a running trace grows;
- * a copy nobody read for a week is removed.
+ * cited line can be opened later. Each read fetches the trace again, because a running trace grows.
+ * The name of a copy carries the digest of its content, so no read, of a later state or for another
+ * tenant, ever changes a copy in use; one nobody fetched for a week is removed.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -53,23 +54,27 @@ export async function fetchIntelligenceTrace(traceId: string): Promise<string> {
   const dir = join(stateHome(), 'traces', 'intelligence')
   await mkdir(dir, { recursive: true, mode: 0o700 })
   await removeOldCopies(dir)
-  const path = join(dir, `${encodeURIComponent(traceId)}.ndjson`)
-  const partial = `${path}.${randomUUID()}.tmp`
+  const name = encodeURIComponent(traceId)
+  const partial = join(dir, `${name}.${randomUUID()}.tmp`)
+  const digest = createHash('sha256')
   try {
     // A stream cut off midway rejects here, so a part of a trace is never read as the whole.
-    await pipeline(response.body ?? [], createWriteStream(partial, { mode: 0o600 }))
+    await pipeline(response.body ?? [], async function* (chunks: AsyncIterable<Uint8Array>) {
+      for await (const chunk of chunks) { digest.update(chunk); yield chunk }
+    }, createWriteStream(partial, { mode: 0o600 }))
     if ((await stat(partial)).size === 0) {
       throw new RefError(
         `Intelligence at ${base} holds no span of trace ${traceId} for tenant ${tenant.tenantId}: nothing was sent under that id, or another tenant holds it`,
         'unreadable',
       )
     }
+    const path = join(dir, `${name}.${digest.digest('hex').slice(0, 16)}.ndjson`)
     await rename(partial, path)
+    return path
   } catch (error) {
     await rm(partial, { force: true })
     throw error instanceof RefError ? error : unreadable(fetchError(error))
   }
-  return path
 }
 
 async function removeOldCopies(dir: string): Promise<void> {

@@ -34,7 +34,8 @@ beforeAll(async () => {
     if (url.includes('moved')) return void response.writeHead(307, { location: '/elsewhere' }).end()
     response.writeHead(200, { 'content-type': 'application/x-ndjson' })
     if (url.includes('cut')) return void response.write(rows.slice(0, rows.indexOf('\n') + 1), () => response.destroy())
-    response.end(url === `/v1/traces/${TRACE}/spans.ndjson` ? rows : '')
+    const held = request.headers['x-tangle-tenant-id'] === 'tenant-b' ? rows.replaceAll('synthetic check', 'other tenant') : rows
+    response.end(url === `/v1/traces/${TRACE}/spans.ndjson` ? held : '')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -79,6 +80,16 @@ describe('a trace Tangle Intelligence holds', () => {
       expect(run.code, run.stderr).toBe(code)
     }
     expect(requests).toHaveLength(2)
+  })
+
+  it('never changes a copy for another tenant that reads the same id', async () => {
+    const { env, kept } = await home()
+    for (const tenant of ['tenant-a', 'tenant-b', 'tenant-a']) {
+      const run = await runCli(['facts', `intelligence:${TRACE}`], { env: { ...env, TANGLE_TENANT_ID: tenant } })
+      expect(run.code, run.stderr).toBe(0)
+    }
+    const copies = await Promise.all((await readdir(kept)).map((name) => readFile(join(kept, name), 'utf8')))
+    expect(copies.sort()).toEqual([rows, rows.replaceAll('synthetic check', 'other tenant')].sort())
   })
 
   it('says that no span was sent under an id, rather than reading it as an empty run', async () => {
