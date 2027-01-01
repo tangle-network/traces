@@ -162,6 +162,19 @@ describe('traces ask: answers', () => {
     expect(report).toContain('Citations:** 1 of 1 resolve to a span in the trace')
   })
 
+  it('asks a subscription through a local bridge: the key given for it, no other endpoint, and no price read as $0', async () => {
+    const run = await ask(['ask', session.path, '--question', 'Which command failed first?', '--model', 'opencode/zai-coding-plan/glm-5.2', '--budget', '5', '--format', 'json'], {
+      replies: ['unbilled'],
+      env: { OPENAI_API_KEY: ASK_KEY, TANGLE_API_KEY: 'a-key-for-another-endpoint' },
+    })
+    expect(run.code, run.stderr).toBe(0)
+    expect(run.endpoint.requests).toEqual([{ model: 'opencode/zai-coding-plan/glm-5.2', authorized: true, maxTokens: 16_384 }])
+    const { totals, engine } = JSON.parse(run.stdout) as { totals: { cost: { kind: string; usd: number | null } }; engine: { model: string } }
+    expect(engine.model).toBe('opencode/zai-coding-plan/glm-5.2')
+    expect(totals.cost.kind).toBe('estimated')
+    expect(totals.cost.usd).toBeGreaterThan(0)
+  })
+
   // DSPy previews an input longer than 1,000 characters as its first and last 500, so a rule past
   // character 500 of the instructions never reaches the model. At 521 characters rule 6 was cut.
   it('sends every rule, the answer-schema rule included, inside the first 500 characters of the instructions', async () => {

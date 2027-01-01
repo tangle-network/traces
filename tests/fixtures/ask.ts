@@ -78,8 +78,9 @@ export async function writeStubBridge(path: string, questions: readonly BridgeSc
  * `billing` (a billing outage, retried), `payment` (a key that cannot pay),
  * `pricing` (an unknown model on a key with no allow-list, a 503) and
  * `substituted` (a completion from a model other than the one asked for).
+ * `unbilled` is `ok` with no price, as a bridge to a subscription answers.
  */
-export type EndpointReply = 'ok' | 'billing' | 'payment' | 'pricing' | 'substituted' | 'dropped' | 'stream-rate-limit'
+export type EndpointReply = 'ok' | 'unbilled' | 'billing' | 'payment' | 'pricing' | 'substituted' | 'dropped' | 'stream-rate-limit'
 
 const REFUSALS: Readonly<Record<'billing' | 'payment' | 'pricing', readonly [number, Record<string, string>]>> = {
   billing: [503, { message: 'Billing is temporarily unavailable. Retry shortly.', type: 'server_error', code: 'billing_unavailable' }],
@@ -122,17 +123,17 @@ export async function startEndpoint(replies: readonly EndpointReply[]): Promise<
         else res.end(`data: ${JSON.stringify({ error: { message: 'Upstream at zai is rate limiting this model. Retry shortly.' } })}\n\n`)
         return
       }
-      if (reply !== 'ok' && reply !== 'substituted') {
+      if (reply !== 'ok' && reply !== 'unbilled' && reply !== 'substituted') {
         const [status, error] = REFUSALS[reply]
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { ...error, message: error.message!.replace('MODEL', body.model) } }))
         return
       }
-      const model = reply === 'ok' ? body.model : 'accounts/fireworks/models/glm-5p3'
+      const model = reply === 'substituted' ? 'accounts/fireworks/models/glm-5p3' : body.model
       const frame = (chunk: unknown) => `data: ${JSON.stringify(chunk)}\n\n`
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       res.write(frame({ model, choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }))
-      res.write(frame({ model, choices: [], usage: { prompt_tokens: 120, completion_tokens: 2, total_tokens: 122, cost: 0.0004 } }))
+      res.write(frame({ model, choices: [], usage: { prompt_tokens: 120, completion_tokens: 2, total_tokens: 122, ...(reply === 'unbilled' ? {} : { cost: 0.0004 }) } }))
       res.end('data: [DONE]\n\n')
     })
   })

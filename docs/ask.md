@@ -41,6 +41,10 @@ When the model runs inside OpenCode (`opencode/<model>`) or Kimi Code (`kimi-cod
 
 `ask` needs `TANGLE_API_KEY` (or `OPENAI_API_KEY` with `OPENAI_BASE_URL`) and the DSPy bridge: with `uv` installed it runs `uvx --from agent-eval-rpc[dspy]==<version>`, or `TRACES_PYTHON` names a Python that has it. Traces selects a compatible bridge for the installed JS engine. Its planner uses the reasoning settings from the execution profile. A missing key or bridge exits 2 with `code: setup` before anything is read or spent.
 
+With both keys set, a `tangle.tools` endpoint gets `TANGLE_API_KEY` and any other `OPENAI_BASE_URL` gets `OPENAI_API_KEY`.
+
+To ask on a subscription you already have, point `OPENAI_BASE_URL` and `OPENAI_API_KEY` at a local bridge that serves it through the OpenAI API, and name the model as the bridge does, such as `--model opencode/zai-coding-plan/glm-5.2`. The bridge chooses the account. Every call of the run goes to that endpoint: `ask` never falls back to another endpoint or key. A subscription puts no price on a call, so `--budget` bounds list prices: a cost reads `estimated`, or `uncaptured` when no list price is known for that exact model name.
+
 For a disconnected device, prepare the pinned bridge in uv’s cache before going offline. `UV_OFFLINE=1` makes uv use cached packages only. Set `UV_CACHE_DIR` to choose a cache. Relative paths start in the directory where you run Traces.
 
 | Refusal from the endpoint | What `ask` does |
