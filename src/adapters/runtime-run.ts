@@ -1,9 +1,9 @@
 import { exactCount } from '../spend-roll.js'
 /** A Runtime node's records come from its bound capture, retained spans or own journal meter. */
-import { join } from 'node:path'
-import { readSessionInput } from '@tangle-network/harness-sessions'
-import { FileResultBlobStore, captureBoundHarnessTranscript, contentAddress, harnessTranscriptArtifact, materializeTreeView, readSpawnJournal, type HarnessTranscriptArtifact, type HarnessTranscriptBinding, type HarnessTranscriptEvidence, type SpawnEvent } from '@tangle-network/agent-runtime/kernel'
-import { HarnessSessionsAdapter } from './harness-sessions.js'
+import { basename, join } from 'node:path'
+import { readOpenCodeSessionExport, readSessionInput, type HarnessSession } from '@tangle-network/harness-sessions'
+import { FileResultBlobStore, captureBoundHarnessTranscript, contentAddress, harnessTranscriptArtifact, materializeTreeView, readHarnessTranscriptSessions, readSpawnJournal, type HarnessTranscriptArtifact, type HarnessTranscriptBinding, type HarnessTranscriptEvidence, type SpawnEvent } from '@tangle-network/agent-runtime/kernel'
+import { HarnessSessionsAdapter, projectHarnessSession } from './harness-sessions.js'
 import { deriveHexId } from '@tangle-network/agent-trace-contract'
 import { ATTR, RUNTIME_INPUT_FLOOR_ATTR, RUNTIME_OUTPUT_FLOOR_ATTR, SOURCE_MISSING_CHANNELS_ATTR, SESSION_TOTAL_INPUT_ATTR, SESSION_TOTAL_OUTPUT_ATTR, isRuntimeSteer, sessionIdFromAttributes } from '../attributes.js'
 import { span, type OtlpSpan } from '../otlp.js'
@@ -253,9 +253,11 @@ async function liveStreamSpans(
   return readRuntimeLiveStreams(runDir, journal.runId, journal.nodes, byNode, coveredUntil, exportedSessions)
 }
 
-interface RuntimeNativeCapture {
-  text: string; path: string; refs: Set<string>; bindings: HarnessTranscriptBinding[]
+/** What places a native session on one exact Runtime execution: a trusted port's binding, or a box's proven source. */
+type CaptureBinding = Pick<HarnessTranscriptBinding, 'sessionId' | 'nativeSessionId' | 'profileDigest' | 'runs' | 'node'> & {
+  readonly kind: HarnessTranscriptBinding['kind'] | 'environment'; readonly environmentId?: string
 }
+type RuntimeNativeCapture = { refs: Set<string>; bindings: CaptureBinding[] } & ({ text: string; path: string } | { session: HarnessSession })
 
 async function readRuntimeCapture(evidence: Extract<HarnessTranscriptEvidence, { status: 'available' }>, artifact: HarnessTranscriptArtifact | undefined, root: string, nodeId: string, events: readonly SpawnEvent[]) {
   const binding = artifact?.binding
@@ -288,7 +290,7 @@ async function readRuntimeCapture(evidence: Extract<HarnessTranscriptEvidence, {
 }
 
 /** Join at the receipt's journal prefix, before later reentry or seat materializations exist. */
-function assertRuntimeCaptureBinding(binding: HarnessTranscriptBinding, events: readonly SpawnEvent[]): void {
+function assertRuntimeCaptureBinding(binding: CaptureBinding, events: readonly SpawnEvent[]): void {
   const context = binding.node!
   const node = materializeTreeView([...events]).nodes.find((value) => value.id === context.nodeId)
   const spawned = events.find((event) => event.kind === 'spawned' && event.id === context.nodeId)
@@ -313,6 +315,116 @@ function assertRuntimeCaptureBinding(binding: HarnessTranscriptBinding, events: 
   }
 }
 
+interface SourcedCapture { ref: string; binding: CaptureBinding; sessions: readonly HarnessSession[] }
+
+/** The runs the journal says a provider accepted for this node, in order. */
+function dispatchedRuns(events: readonly SpawnEvent[], nodeId: string) {
+  return events.flatMap((event) => event.kind === 'execution-admitted' && event.id === nodeId && event.admission.phase === 'dispatched'
+    ? [event.admission.controlRef] : [])
+}
+
+/**
+ * An opencode capture read back from the box that ran it. No trusted port bound it, so its `source` must name
+ * the native session and the exact run the journal dispatched last. Returns why not, otherwise.
+ */
+async function readSourcedCapture(evidence: Extract<HarnessTranscriptEvidence, { status: 'available' }>, artifact: HarnessTranscriptArtifact, blobs: FileResultBlobStore, root: string, nodeId: string, events: readonly SpawnEvent[]): Promise<SourcedCapture | string> {
+  const { harness, source } = artifact
+  const node = source?.node, controlRef = source?.controlRef, nativeSessionId = source?.nativeSessionId
+  if (harness !== 'opencode' || !source || !node || !controlRef || !nativeSessionId) {
+    return `A Runtime ${harness} transcript carries no binding to a node, native session and request, so its records are not read as native facts.`
+  }
+  const refused = (why: string) => `The ${harness} transcript of Runtime node ${nodeId} is not read as native facts: ${why}.`
+  const dispatched = dispatchedRuns(events, nodeId).at(-1)
+  if (!dispatched) return refused('the journal records no dispatched run for it')
+  if (source.environmentId !== controlRef.environmentId || source.providerSessionId !== controlRef.sessionId) {
+    return refused('its source names two environments or sessions')
+  }
+  const binding: CaptureBinding = {
+    kind: 'environment', environmentId: source.environmentId, sessionId: controlRef.sessionId, nativeSessionId, profileDigest: source.profileDigest, node,
+    runs: [{ runId: controlRef.runId, requestDigest: controlRef.requestDigest }],
+  }
+  try {
+    const read = await readHarnessTranscriptSessions(evidence, blobs, {
+      node: { rootId: root, nodeId, attemptId: node.attemptId }, controlRef: dispatched,
+      readSessions: async ({ files }) => files.filter((file) => /\/opencode\/export\/[^/]+\.json$/u.test(file.path))
+        .map((file) => readOpenCodeSessionExport(file.content, { nativeSessionId: basename(file.path, '.json') })),
+    })
+    if (!read.succeeded) return refused(read.error)
+    assertRuntimeCaptureBinding(binding, events)
+    return { ref: evidence.transcriptRef, binding, sessions: read.value.sessions }
+  } catch (error) {
+    return refused(error instanceof Error ? error.message : 'it could not be verified')
+  }
+}
+
+/** What each record of a session says. A model call that had not ended, and its message, say nothing yet: they may still grow. */
+function recordsOf({ messages, modelCalls, toolCalls }: HarnessSession): Map<string, string | undefined> {
+  const open = new Set(modelCalls.filter(({ usage, stopReason, error }) => !usage && !stopReason && !error).map(({ id }) => id))
+  return new Map<string, string | undefined>([
+    ...modelCalls.map((call) => [`call ${call.id}`, open.has(call.id) ? undefined : JSON.stringify(call)] as const),
+    ...messages.map((message) => [`message ${message.id}`, open.has(message.modelCallId ?? '') ? undefined : JSON.stringify(message)] as const),
+    // Not the output: opencode may drop an old one from its own record later.
+    ...toolCalls.map(({ id, name, inputText, status }) => [`tool ${id}`, status === 'pending' ? undefined : JSON.stringify([name, inputText, status])] as const),
+  ])
+}
+
+/** The copy that holds every record of the others, as a reentry's does; undefined when they contradict each other. */
+function wholeCopy(copies: readonly HarnessSession[]): HarnessSession | undefined {
+  const read = copies.map((session) => recordsOf(session)).map((records, index) => (
+    { session: copies[index]!, records, ended: [...records.values()].filter((says) => says !== undefined).length }))
+  const last = read.reduce((best, copy) => (copy.records.size - best.records.size || copy.ended - best.ended) >= 0 ? copy : best)
+  const held = ({ records }: (typeof read)[number]) =>
+    [...records].every(([id, says]) => last.records.has(id) && (says === undefined || says === last.records.get(id)))
+  return read.every(held) ? last.session : undefined
+}
+
+/** One copy of each session. A node with a contradicted session, or with a run that no capture shows, is left to the run's other sources. */
+function joinSourcedCaptures(captures: readonly SourcedCapture[], eventsOf: ReadonlyMap<string, readonly SpawnEvent[]>, skipped: Set<string>): Map<string, RuntimeNativeCapture> {
+  const keyOf = ({ binding: { node } }: SourcedCapture) => JSON.stringify([node!.rootId, node!.nodeId])
+  const copiesOf = (id: string, among: readonly SourcedCapture[]) =>
+    among.flatMap((capture) => capture.sessions.filter((session) => session.nativeSessionId === id).map((session) => ({ capture, session })))
+  const ids = new Set(captures.flatMap(({ sessions }) => sessions.map(({ nativeSessionId }) => nativeSessionId)))
+  const left = new Set<string>()
+  for (const id of ids) {
+    const copies = copiesOf(id, captures)
+    if (wholeCopy(copies.map(({ session }) => session))) continue
+    for (const { capture } of copies) left.add(keyOf(capture))
+    skipped.add(`Two captures of opencode session ${id} contradict each other, so neither is read as native facts.`)
+  }
+  for (const capture of captures) {
+    const { rootId, nodeId } = capture.binding.node!
+    const shown = new Set(captures.filter((other) => keyOf(other) === keyOf(capture)).map(({ binding }) => binding.runs[0]!.runId))
+    // The last run in a session holds the earlier ones in it.
+    const last = new Map(dispatchedRuns(eventsOf.get(rootId) ?? [], nodeId)
+      .map((run) => [JSON.stringify([run.provider, run.environmentId, run.sessionId]), run.runId]))
+    if ([...last.values()].every((runId) => shown.has(runId))) continue
+    left.add(keyOf(capture))
+    skipped.add(`Runtime node ${nodeId} also has a run without a readable capture, so its opencode transcripts are not read as native facts.`)
+  }
+  // A session read for one node holds the work of every node that shares it, so the journal must not add a node left out.
+  for (let found = true; found;) {
+    found = false
+    const counted = new Set(captures.filter((capture) => left.has(keyOf(capture))).flatMap(({ sessions }) => sessions.map(({ nativeSessionId }) => nativeSessionId)))
+    for (const capture of captures) {
+      if (left.has(keyOf(capture)) || !capture.sessions.some(({ nativeSessionId }) => counted.has(nativeSessionId))) continue
+      left.add(keyOf(capture))
+      skipped.add(`Runtime node ${capture.binding.node!.nodeId} shares an opencode session with a node whose transcripts are not read, so neither is read as native facts.`)
+      found = true
+    }
+  }
+  const kept = captures.filter((capture) => !left.has(keyOf(capture)))
+  const joined = new Map<string, RuntimeNativeCapture>()
+  for (const id of ids) {
+    const copies = copiesOf(id, kept)
+    if (!copies.length) continue
+    joined.set(id, {
+      session: wholeCopy(copies.map(({ session }) => session))!,
+      refs: new Set(copies.map(({ capture }) => capture.ref)), bindings: copies.map(({ capture }) => capture.binding),
+    })
+  }
+  return joined
+}
+
 /** Keep native session containment; Bridge request spans and journal spend would count it twice. An unbound capture is left to the run's other sources. */
 async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Promise<{
   selected?: BoundCaptures; unbound: string[]; materialized: Map<string, Set<string>>; meteredSessions: Map<string, Set<string | undefined>>
@@ -328,6 +440,7 @@ async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Prom
     'Capture bindings identify whole native sessions; per-request record scope is unavailable.',
   ])
   const unbound = new Set<string>()
+  const sourced: SourcedCapture[] = []
   let available = false
   for (const row of journal.records) {
     if (expectedRunId && row.root !== expectedRunId) throw new Error('Catalog run ID disagrees with Runtime journal root')
@@ -360,7 +473,9 @@ async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Prom
     }
     const artifact = await harnessTranscriptArtifact(evidence, blobs)
     if (artifact && !artifact.binding && artifact.harness === evidence.harness) {
-      unbound.add(`A Runtime ${artifact.harness} transcript carries no binding to a node, native session and request, so its records are not read as native facts.`)
+      const capture = await readSourcedCapture(evidence, artifact, blobs, row.root, row.event.id, events)
+      if (typeof capture === 'string') unbound.add(capture)
+      else sourced.push(capture)
       continue
     }
     available = true
@@ -368,7 +483,7 @@ async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Prom
     for (const file of files) {
       const text = file.text
       const previous = sessions.get(file.nativeSessionId)
-      if (previous) {
+      if (previous && 'text' in previous) {
         // Reentry captures grow the same native file; conflicting copies cannot be added or guessed.
         if (!text.startsWith(previous.text) && !previous.text.startsWith(text)) {
           throw new Error('Runtime captures contain conflicting copies of one native session')
@@ -381,12 +496,16 @@ async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Prom
       })
     }
   }
-  if (!available) return { unbound: [...unbound], materialized, meteredSessions }
-  // Journal summaries retain their historical recovery; a capture join requires an intact binding log.
-  const verified = await readSpawnJournal(runDir)
-  if (verified.cursor?.file !== journal.cursor?.file || verified.cursor?.offset !== journal.cursor?.offset
-    || verified.cursor?.boundary !== journal.cursor?.boundary) throw new Error('Runtime binding journal changed during capture read')
-  if (journal.remainingBytes || journal.truncated) throw new Error('Runtime capture journal has an unread tail')
+  for (const [id, capture] of joinSourcedCaptures(sourced, prefixes, unbound)) sessions.set(id, capture)
+  if (!sessions.size) return { unbound: [...unbound], materialized, meteredSessions }
+  try {
+    await assertIntactJournal(runDir, journal)
+  } catch (error) {
+    if (available) throw error
+    // The run's other sources still answer for a node whose capture no trusted port bound.
+    unbound.add(`Runtime opencode transcripts are not read as native facts: the spawn journal is not intact (${error instanceof Error ? error.message : 'unreadable'}).`)
+    return { unbound: [...unbound], materialized, meteredSessions }
+  }
   for (const reason of unbound) unknowns.add(reason)
   const bindings = [...sessions.values()].flatMap((capture) => capture.bindings)
   return { selected: {
@@ -397,14 +516,26 @@ async function readRuntimeCaptures(runDir: string, expectedRunId?: string): Prom
   }, unbound: [...unbound], materialized, meteredSessions }
 }
 
+/** Journal summaries retain their historical recovery; a capture join requires an intact binding log. */
+async function assertIntactJournal(runDir: string, journal: Awaited<ReturnType<typeof readSpawnJournal>>): Promise<void> {
+  const verified = await readSpawnJournal(runDir)
+  if (verified.cursor?.file !== journal.cursor?.file || verified.cursor?.offset !== journal.cursor?.offset
+    || verified.cursor?.boundary !== journal.cursor?.boundary) throw new Error('Runtime binding journal changed during capture read')
+  if (journal.remainingBytes || journal.truncated) throw new Error('Runtime capture journal has an unread tail')
+}
+
 async function projectRuntimeCaptures(sessions: Map<string, RuntimeNativeCapture>, unknowns: Set<string>): Promise<OtlpSpan[]> {
   const adapter = new HarnessSessionsAdapter('codex')
   const spans: OtlpSpan[] = []
-  for (const [sessionId, capture] of sessions) {
+  const project = async (sessionId: string, capture: RuntimeNativeCapture) => {
+    if ('session' in capture) return projectHarnessSession(capture.session, capture.session.harness)
     const records = capture.text.split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line) as Record<string, unknown>)
     const ref = { harness: 'codex', sessionId, path: capture.path, cwd: null, mtimeMs: 0 }
     if (!adapter.readsPieces(ref, records)) throw new Error('Captured Codex session requires unsupported fork or legacy task scoping')
-    const projected = await adapter.readPiece(ref, records)
+    return adapter.readPiece(ref, records)
+  }
+  for (const [sessionId, capture] of sessions) {
+    const projected = await project(sessionId, capture)
     const nodeIds = new Set(capture.bindings.map((binding) => binding.node!.nodeId))
     const [nodeId] = nodeIds
     if (nodeIds.size > 1) unknowns.add('One native session was bound to multiple Runtime nodes; its records and usage cannot be split by node.')
@@ -412,8 +543,8 @@ async function projectRuntimeCaptures(sessions: Map<string, RuntimeNativeCapture
       'traces.runtime.run_id': capture.bindings[0]!.node!.rootId,
       ...(nodeIds.size === 1 ? { 'traces.runtime.node_id': nodeId } : {}),
       'traces.runtime.capture_refs': JSON.stringify([...capture.refs]),
-      'traces.runtime.capture_bindings': JSON.stringify(capture.bindings.map(({ kind, sessionId, nativeSessionId, profileDigest, runs, node }) => ({
-        kind, sessionId, nativeSessionId, profileDigest, runs,
+      'traces.runtime.capture_bindings': JSON.stringify(capture.bindings.map(({ kind, environmentId, sessionId, nativeSessionId, profileDigest, runs, node }) => ({
+        kind, environmentId, sessionId, nativeSessionId, profileDigest, runs,
         node: { rootId: node!.rootId, parentId: node!.parentId, nodeId: node!.nodeId, attemptId: node!.attemptId },
       }))),
       'traces.source.unknowns': JSON.stringify([...unknowns]),
