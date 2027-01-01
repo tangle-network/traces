@@ -334,6 +334,17 @@ describe('a Discovery run by its id', () => {
     expect(there.code, there.stderr).toBe(0)
     expect(JSON.parse(there.stdout).run_record).toEqual(JSON.parse(here.stdout).run_record)
 
+    // A directory here with nothing to read in it does not hide the run another host holds; when none holds it, it is named.
+    const stubs = join(dir, 'stubs')
+    await mkdir(join(stubs, KISSING), { recursive: true })
+    const past = await runCli(['behavior', KISSING, '--format', 'json'], { env: { ...laptop, TRACES_RUN_ROOTS: stubs } })
+    expect(past.code, past.stderr).toBe(0)
+    expect(JSON.parse(past.stdout).run_record).toEqual(JSON.parse(here.stdout).run_record)
+    const nowhere = await runCli(['behavior', KISSING], { env: { ...laptop, TRACES_RUN_ROOTS: stubs, TRACES_REMOTES: 'bare' } })
+    expect(nowhere.code).toBe(2)
+    expect(nowhere.stderr).toContain(`nothing to read in ${join(stubs, KISSING)}`)
+    expect(nowhere.stderr).toContain('asked bare')
+
     const written = await runCli(['facts', KISSING, '--out', join(dir, 'out')], { env: laptop })
     expect(written.code).toBe(2)
     expect(written.stderr).toContain('--out writes here: run the command on the host that holds it (bare, lab)')
