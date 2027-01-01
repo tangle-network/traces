@@ -188,8 +188,8 @@ importers:
         specifier: ^2.2.2
         version: 2.2.2
       '@tangle-network/harness-sessions':
-        specifier: ^1.0.17
-        version: 1.0.17
+        specifier: ^1.0.19
+        version: 1.0.19
     devDependencies:
       '@types/node':
         specifier: ^26.6.5
@@ -705,8 +705,8 @@ packages:
   '@tangle-network/agent-trace-contract@2.2.2':
     resolution: {integrity: sha512-46CGFTHw1E+Fvykjdf3tS0ysQugv+DdM9TptHjALVeFzO+Z4Baiw6XWJLYiP3fx/UEk3QCIiITD1qoPi8XfgkA==}
 
-  '@tangle-network/harness-sessions@1.0.17':
-    resolution: {integrity: sha512-AcqHwtr+CDXgVOBgsIcDcBiQTl1xGUcOh3kFH/eCKOSkR12X65QBpHOsptXO3GrU9aTJmX5rdDyjXuJbp9FMng==}
+  '@tangle-network/harness-sessions@1.0.19':
+    resolution: {integrity: sha512-FUsSIygoh9LcbPndKSEwEK+nAoiKjkVptDMcEQcSaZ28RiOTS3e85UbGe9fpytTUBtHEPXpSxM3gbf6pZ15Ypw==}
     engines: {node: '>=22.13.0'}
     hasBin: true
 
@@ -1580,7 +1580,7 @@ snapshots:
       '@tangle-network/agent-core': 1.0.3
       '@tangle-network/agent-interface': 5.10.41
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.17
+      '@tangle-network/harness-sessions': 1.0.19
       hono: 4.13.18
       linear-sum-assignment: 1.0.9
       re2js: 2.9.0
@@ -1616,7 +1616,7 @@ snapshots:
       '@tangle-network/agent-knowledge': 23.0.9(@tangle-network/agent-eval@3.0.2)(@tangle-network/agent-interface@5.10.41)
       '@tangle-network/agent-profile-materialize': 1.1.144(@tangle-network/agent-interface@5.10.41)
       '@tangle-network/agent-trace-contract': 2.2.2
-      '@tangle-network/harness-sessions': 1.0.17
+      '@tangle-network/harness-sessions': 1.0.19
       '@tangle-network/sandbox': 1.0.820
       tar-stream: 3.2.2
       yaml: 2.9.1
@@ -1629,7 +1629,7 @@ snapshots:
 
   '@tangle-network/agent-trace-contract@2.2.2': {}
 
-  '@tangle-network/harness-sessions@1.0.17':
+  '@tangle-network/harness-sessions@1.0.19':
     dependencies:
       '@tangle-network/agent-core': 1.0.3
       '@tangle-network/agent-trace-contract': 2.2.2
