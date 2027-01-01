@@ -206,6 +206,30 @@ describe('--no-content: no output carries content', () => {
     }, 180_000)
   }
 
+  it('facts of a run withholds the texts of the run\'s own records, and keeps its times and numbers', async () => {
+    const dir = join(root, 'run-20261014a')
+    await mkdir(join(dir, 'otlp'), { recursive: true })
+    expect((await runCli(['convert', otlp, '--no-content', '--out', join(dir, 'otlp', 'run.otlp.jsonl')], { env })).code).toBe(0)
+    await writeFile(join(dir, 'lifecycle.jsonl'), jsonl([
+      { at: at(0), event: 'press' },
+      { at: at(20), event: 'reopen', actor: 'operator-a', reason: `Look at ${SENTINEL} again` },
+    ]))
+    await writeFile(join(dir, 'procedure-record.json'), JSON.stringify({
+      settledAt: at(30), wallMs: 30_000,
+      outcome: { status: 'unsolved', reason: `The check named ${SENTINEL}` },
+      tokens: { status: 'unknown', reason: `No count for ${SENTINEL}` },
+    }))
+    for (const format of [['--format', 'json'], []]) {
+      const plain = await runCli(['facts', dir, ...format], { env })
+      expect(count(printed(plain)), printed(plain)).toBeGreaterThan(0)
+      const withheld = await runCli(['facts', dir, '--no-content', ...format], { env })
+      expect(withheld.code, withheld.stderr).toBe(0)
+      expect(count(printed(withheld)), printed(withheld)).toBe(0)
+      expect(withheld.stdout).toContain('withheld by --no-content')
+      expect(withheld.stdout).toContain('unsolved')
+    }
+  }, 180_000)
+
   it('a sent --no-content upload carries no content, cwd or branch', async () => {
     const before = received.length
     const sent = await runCli(['upload', CLAUDE_ID, otlp, '--no-content', '--yes'], {

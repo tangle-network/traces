@@ -740,6 +740,15 @@ function rootText(turns: RunRootTurns | null, declined: RunRecord['declined']): 
   return `root: ${parts.join('; ')}`
 }
 
+/** What people, agents and programs wrote into a run's records, by field name; every other field is a time, a count, a state or a name. */
+const RECORD_PROSE = new Set(['reason', 'detail', 'message'])
+
+/** The record under `--no-content`: each recorded text says that it is withheld, so it does not read as absent. */
+export function runRecordMetadata(record: RunRecord): RunRecord {
+  return JSON.parse(JSON.stringify(record, (key, value: unknown) =>
+    RECORD_PROSE.has(key) && typeof value === 'string' ? 'withheld by --no-content' : value)) as RunRecord
+}
+
 /** The run's own records as text lines: the stop, the progress at it, the quiet before it, the settle, and any reopen after it. */
 export function renderRunRecordLines(record: RunRecord, quiet: readonly RunQuiet[] = []): string[] {
   const lines: string[] = []
